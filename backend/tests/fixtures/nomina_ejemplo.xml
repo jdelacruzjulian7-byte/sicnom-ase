@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:nomina12="http://www.sat.gob.mx/nomina12" xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" Version="4.0" Serie="N" Folio="123" Fecha="2026-08-15T10:30:00" SubTotal="12000.00" Total="10450.55" Moneda="MXN" TipoDeComprobante="N">
+  <cfdi:Emisor Rfc="MCH850101AB1" Nombre="MUNICIPIO DE CHILPANCINGO"/>
+  <cfdi:Receptor Rfc="XAXX010101000" Nombre="JUAN PEREZ LOPEZ"/>
+  <cfdi:Complemento>
+    <nomina12:Nomina Version="1.2" TipoNomina="O" FechaPago="2026-08-15" FechaInicialPago="2026-08-01" FechaFinalPago="2026-08-15" NumDiasPagados="15" TotalPercepciones="12000.00" TotalDeducciones="1549.45">
+      <nomina12:Receptor Curp="PELJ850101HGRRPN01" NumEmpleado="0042"/>
+    </nomina12:Nomina>
+    <tfd:TimbreFiscalDigital Version="1.1" UUID="6128396f-c09b-4ec6-8699-43c5f7e3b230" FechaTimbrado="2026-08-15T10:31:00"/>
+  </cfdi:Complemento>
+</cfdi:Comprobante>

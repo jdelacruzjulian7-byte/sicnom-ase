@@ -1,0 +1,28 @@
+# Producción: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Requiere .env con ENTORNO=produccion, SECRET_KEY propia (32+ caracteres), HTTPS=true y contraseñas propias.
+# NOTA: este archivo no se pudo probar en el entorno donde se desarrolló el sistema (sin Docker). Pruébalo en un
+# servidor de pruebas antes de usarlo.
+services:
+  db:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD en .env}
+  redis:
+    ports: !reset []
+  backend:
+    command: gunicorn app.main:app -k uvicorn.workers.UvicornWorker -w 4 -b 0.0.0.0:8000 --timeout 120
+    ports: !reset []
+    volumes:
+      - reportes:/data/reportes
+    restart: unless-stopped
+  worker:
+    volumes: !reset []
+    restart: unless-stopped
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    command: !reset null
+    volumes: !reset []
+    ports: !override ["80:80"]
+    restart: unless-stopped

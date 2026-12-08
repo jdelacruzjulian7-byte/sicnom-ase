@@ -1,0 +1,11 @@
+FROM node:20-slim AS construccion
+WORKDIR /app
+COPY package.json ./
+RUN npm install
+COPY . .
+# Cadena vacía: la aplicación y la API se sirven desde el mismo dominio (nginx reenvía /api al backend).
+RUN VITE_API_URL="" npm run build
+
+FROM nginx:1.27-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=construccion /app/dist /usr/share/nginx/html
