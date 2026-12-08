@@ -50,6 +50,10 @@ def t(c):
     for nombre, email, rol in (("Aurora Auditora", "aud@rf.mx", "auditor"), ("Diego Director", "con@rf.mx", "consulta")):
         r = c.post("/api/usuarios", headers=H(admin), json={"nombre": nombre, "email": email, "rol": rol, "password": CLAVE})
         assert r.status_code in (201, 409)
+    # El Director solo ve los municipios que tiene asignados: para las pruebas se le asignan todos.
+    director = next(u for u in c.get("/api/usuarios", headers=H(admin)).json() if u["email"] == "con@rf.mx")
+    todos = [m["id"] for m in c.get("/api/municipios", headers=H(admin)).json()]
+    assert c.patch(f"/api/usuarios/{director['id']}", headers=H(admin), json={"municipios_ids": todos}).status_code == 200
     return {"admin": admin, "aud": login(c, "aud@rf.mx"), "con": login(c, "con@rf.mx")}
 
 
@@ -213,10 +217,10 @@ def test_rf17_20_cruces(c, t):
     assert c.get(f"/api/cruces?municipio_id={tixtla}&tipo=municipio_duplicado", headers=H(t["con"])).json()["total"] >= 1
     assert c.get("/api/cruces/resumen", headers=H(t["con"])).json()["pendientes"] >= 2
 
-    # RF-20: el auditor marca revisada; el de consulta no puede
-    assert c.patch(f"/api/cruces/{dup[0]['id']}", headers=H(t["con"]), json={"estatus": "revisado"}).status_code == 403
-    assert c.patch(f"/api/cruces/{dup[0]['id']}", headers=H(t["aud"]), json={"estatus": "revisado", "nota": "Se pidió aclaración"}).status_code == 200
-    assert c.patch(f"/api/cruces/{dup[0]['id']}", headers=H(t["aud"]), json={"estatus": "otro"}).status_code == 422
+    # RF-20: el Director resuelve la coincidencia; el auditor solo ejecuta y consulta los cruces.
+    assert c.patch(f"/api/cruces/{dup[0]['id']}", headers=H(t["aud"]), json={"estatus": "revisado"}).status_code == 403
+    assert c.patch(f"/api/cruces/{dup[0]['id']}", headers=H(t["con"]), json={"estatus": "revisado", "nota": "Se pidió aclaración"}).status_code == 200
+    assert c.patch(f"/api/cruces/{dup[0]['id']}", headers=H(t["con"]), json={"estatus": "otro"}).status_code == 422
     # volver a ejecutar el cruce conserva lo revisado y no duplica
     c.post("/api/cruces/ejecutar", headers=H(t["aud"]))
     dup2 = c.get("/api/cruces?q=ZZZZ800101AB1", headers=H(t["con"])).json()["items"]
@@ -236,7 +240,8 @@ def test_rf21_27_riesgo_y_alertas(c, t):
     assert c.post("/api/riesgo/lista-69b", headers=H(t["admin"]), files={"archivo": ("l.csv", csv)}).status_code == 200
 
     assert c.post("/api/riesgo/analizar", headers=H(t["con"])).status_code == 403
-    r = c.post("/api/riesgo/analizar", headers=H(t["aud"])).json()                      # RF-21
+    assert c.post("/api/riesgo/analizar", headers=H(t["aud"])).status_code == 403
+    r = c.post("/api/riesgo/analizar", headers=H(t["admin"])).json()                    # RF-21 (proceso del sistema)
     assert r["alto"] >= 1 and r["alertas_nuevas"] >= 1
     # RF-22 y RF-23: consulta de riesgo alto y variables que originaron la alerta
     lista = c.get("/api/riesgo/cfdis?nivel=alto&limit=200", headers=H(t["con"])).json()
@@ -246,11 +251,12 @@ def test_rf21_27_riesgo_y_alertas(c, t):
     assert det["score"] == fila["score"] and det["alerta_estatus"] == "pendiente"
     # RF-24: marcar la alerta de riesgo como revisada
     assert fila["alerta_id"]
-    assert c.patch(f"/api/alertas/{fila['alerta_id']}", headers=H(t["aud"]), json={"estatus": "atendida", "nota": "Revisado con el municipio"}).status_code == 200
+    assert c.patch(f"/api/alertas/{fila['alerta_id']}", headers=H(t["aud"]), json={"estatus": "atendida"}).status_code == 403
+    assert c.patch(f"/api/alertas/{fila['alerta_id']}", headers=H(t["con"]), json={"estatus": "atendida", "nota": "Revisado con el municipio"}).status_code == 200
     again = next(f for f in c.get("/api/riesgo/cfdis?nivel=alto&limit=200", headers=H(t["con"])).json() if f["uuid"] == u(30))
     assert again["alerta_estatus"] == "atendida"
     # el análisis es idempotente: no vuelve a generar la misma alerta
-    assert c.post("/api/riesgo/analizar", headers=H(t["aud"])).json()["alertas_nuevas"] == 0
+    assert c.post("/api/riesgo/analizar", headers=H(t["admin"])).json()["alertas_nuevas"] == 0
 
     # RF-25/26/27: alertas automáticas, contador de pendientes y consulta
     res = c.get("/api/alertas/resumen", headers=H(t["con"])).json()
@@ -260,14 +266,18 @@ def test_rf21_27_riesgo_y_alertas(c, t):
     pend = c.get("/api/alertas?estatus=pendiente&limit=200", headers=H(t["admin"])).json()
     assert pend["total"] == res["pendientes"] and all(a["estatus"] == "pendiente" for a in pend["items"])
     assert c.get(f"/api/alertas?municipio_id={taxco}", headers=H(t["aud"])).json()["total"] >= 1
-    assert c.patch("/api/alertas/999999", headers=H(t["aud"]), json={"estatus": "atendida"}).status_code == 404
-    assert c.patch(f"/api/alertas/{fila['alerta_id']}", headers=H(t["con"]), json={"estatus": "pendiente"}).status_code == 403
+    assert c.patch("/api/alertas/999999", headers=H(t["aud"]), json={"estatus": "atendida"}).status_code == 403
+    assert c.patch("/api/alertas/999999", headers=H(t["con"]), json={"estatus": "atendida"}).status_code == 404
+    assert c.patch(f"/api/alertas/{fila['alerta_id']}", headers=H(t["con"]), json={"estatus": "pendiente"}).status_code == 200
 
 
 # ------------------------------------------------------- RF-28 a RF-31 (reportes)
 def test_rf28_31_reportes(c, t):
     taxco = mid(c, t, "Taxco de Alarcón")
-    a = H(t["aud"])
+    a = H(t["admin"])
+    # el auditor no tiene acceso al módulo de reportes
+    assert c.post("/api/reportes", headers=H(t["aud"]), json={"tipo": "semanal", "formato": "pdf"}).status_code == 403
+    assert c.get("/api/reportes", headers=H(t["aud"])).status_code == 403
     for carga in c.get(f"/api/cargas?municipio_id={taxco}", headers=H(t["admin"])).json()["items"]:
         c.post(f"/api/cargas/{carga['id']}/revalidar?directo=true", headers=H(t["admin"]))   # el reporte cuenta validaciones
     # los tres tipos y los dos formatos; el Director (consulta) también puede generarlos

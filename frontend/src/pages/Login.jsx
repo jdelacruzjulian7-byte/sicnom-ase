@@ -40,7 +40,7 @@ export default function Login() {
           <strong>Iniciar sesión</strong>
           <span>Acceso institucional · SICNOM-ASE</span>
         </div>
-        <label>Correo institucional
+        <label>Correo
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required autoFocus />
         </label>
         <label>Contraseña

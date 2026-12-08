@@ -39,6 +39,10 @@ def t(c):
     for nombre, email, rol in (("Dora Dashboard", "dash.aud@d.mx", "auditor"), ("Dario Director", "dash.dir@d.mx", "consulta")):
         r = c.post("/api/usuarios", headers=H(admin), json={"nombre": nombre, "email": email, "rol": rol, "password": CLAVE})
         assert r.status_code in (201, 409)
+    # El Director solo ve sus municipios: en la prueba se le asignan todos para comparar los totales generales.
+    director = next(u for u in c.get("/api/usuarios", headers=H(admin)).json() if u["email"] == "dash.dir@d.mx")
+    todos = [m["id"] for m in c.get("/api/municipios", headers=H(admin)).json()]
+    assert c.patch(f"/api/usuarios/{director['id']}", headers=H(admin), json={"municipios_ids": todos}).status_code == 200
     return {"admin": admin, "auditor": login("dash.aud@d.mx"), "consulta": login("dash.dir@d.mx")}
 
 
@@ -56,7 +60,7 @@ def datos(c, t):
     for ct in c.get("/api/cargas?limit=100", headers=H(t["admin"])).json()["items"]:
         c.post(f"/api/cargas/{ct['id']}/revalidar?directo=true", headers=H(t["admin"]))
     c.post("/api/cruces/ejecutar", headers=H(t["auditor"]))
-    c.post("/api/riesgo/analizar", headers=H(t["auditor"]))
+    c.post("/api/riesgo/analizar", headers=H(t["admin"]))
     c.post("/api/reportes", headers=H(t["consulta"]), json={"tipo": "mensual", "formato": "pdf"})
     return mid
 
@@ -65,7 +69,8 @@ def test_cada_panel_es_exclusivo_de_su_perfil(c, t):
     for rol_panel, ruta in RUTAS.items():
         assert c.get(ruta).status_code == 401
         for rol, token in t.items():
-            esperado = 200 if rol == rol_panel else 403
+            # El administrador tiene acceso total; los demás perfiles solo a su propio panel.
+            esperado = 200 if rol in (rol_panel, "admin") else 403
             assert c.get(ruta, headers=H(token)).status_code == esperado, f"{rol} → {ruta}"
 
 

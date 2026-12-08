@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 .venv/
 node_modules/
+
+# Artefactos generados en tiempo de ejecución
+frontend/dist/
+backend/reportes_generados/
+backend/pdf_prueba.pdf

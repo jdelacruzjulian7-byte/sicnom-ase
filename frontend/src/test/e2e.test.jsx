@@ -111,13 +111,20 @@ describe("administrador", () => {
 });
 
 describe("auditor", () => {
-  it("ve lo que le corresponde y nada de administración", async () => {
+  it("ve solo carga, cruces y alertas; nada de administración ni reportes", async () => {
     const user = await entrar("aud@e2e.mx");
     expect(enlace(/^Cargar comprobantes/)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^Usuarios/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^Bitácora/ })).not.toBeInTheDocument();
+    expect(enlace(/^Cruces de RFC/)).toBeInTheDocument();
+    expect(enlace(/^Alertas/)).toBeInTheDocument();
+    for (const nombre of ["Usuarios", "Bitácora", "Reportes", "Cargas y XML rechazados", "Comprobantes", "Empleados y proveedores", "Análisis de riesgo"]) {
+      expect(screen.queryByRole("link", { name: new RegExp(`^${nombre}`) })).not.toBeInTheDocument();
+    }
     await ir(user, /^Cruces de RFC/, "Cruces de RFC");
     expect(screen.getByRole("button", { name: "Ejecutar cruce de RFC" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Marcar como revisada" })).not.toBeInTheDocument();
+    await ir(user, /^Alertas/, "Alertas");
+    await screen.findByRole("table");
+    expect(screen.queryByRole("button", { name: "Marcar como atendida" })).not.toBeInTheDocument();
   });
 
   it("no puede abrir pantallas de administración escribiendo la dirección", async () => {
@@ -125,17 +132,11 @@ describe("auditor", () => {
     expect(await screen.findByText(/no existe o tu perfil no tiene acceso/)).toBeInTheDocument();
   });
 
-  it("atiende una alerta con una nota y el contador baja", async () => {
+  it("no puede atender alertas: la acción es exclusiva del Director", async () => {
     const user = await entrar("aud@e2e.mx");
     await ir(user, /^Alertas/, "Alertas");
-    const antes = await (await fetch("http://127.0.0.1:8000/api/alertas/resumen", { headers: { Authorization: `Bearer ${sesion.token()}` } })).json();
-    await user.click((await screen.findAllByRole("button", { name: "Marcar como atendida" }))[0]);
-    await user.type(screen.getByLabelText(/Nota de seguimiento/), "Revisado con el municipio");
-    await user.click(screen.getByRole("button", { name: "Confirmar" }));
-    await waitFor(async () => {
-      const ahora = await (await fetch("http://127.0.0.1:8000/api/alertas/resumen", { headers: { Authorization: `Bearer ${sesion.token()}` } })).json();
-      expect(ahora.pendientes).toBe(antes.pendientes - 1);
-    });
+    await screen.findByRole("table");
+    expect(screen.queryByRole("button", { name: "Marcar como atendida" })).not.toBeInTheDocument();
   });
 
   it("carga un XML desde la pantalla de carga", async () => {
@@ -152,20 +153,21 @@ describe("auditor", () => {
 });
 
 describe("consulta (Director de Auditoría)", () => {
-  it("solo lee: no carga, no revisa, no ejecuta; sí ve la bitácora y genera reportes", async () => {
+  it("no carga ni ejecuta procesos; atiende alertas, revisa cruces, ve bitácora y genera reportes", async () => {
     const user = await entrar("dir@e2e.mx");
     expect(screen.queryByRole("link", { name: /^Cargar comprobantes/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Usuarios/ })).not.toBeInTheDocument();
     expect(enlace(/^Bitácora/)).toBeInTheDocument();
+    expect(enlace(/^Reportes/)).toBeInTheDocument();
 
     await ir(user, /^Cruces de RFC/, "Cruces de RFC");
     expect(await screen.findByText("ZZZZ800101AB1")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ejecutar cruce de RFC" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Marcar como revisada" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Marcar como revisada" }).length).toBeGreaterThan(0);
 
     await ir(user, /^Alertas/, "Alertas");
     await screen.findByRole("table");
-    expect(screen.queryByRole("button", { name: "Marcar como atendida" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Marcar como atendida" }).length).toBeGreaterThan(0);
 
     await ir(user, /^Análisis de riesgo/, "Análisis de riesgo");
     expect(screen.queryByRole("button", { name: "Analizar comprobantes" })).not.toBeInTheDocument();
@@ -215,22 +217,18 @@ describe("paneles de inicio por perfil", () => {
     }
     expect(screen.getAllByRole("link", { name: "Cargar comprobantes" }).length).toBeGreaterThan(1);   // menú y acción del panel
     expect(screen.getByRole("button", { name: "Ejecutar cruce de RFC" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Analizar comprobantes" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Analizar comprobantes" })).not.toBeInTheDocument();
     for (const t of ["Seguridad", "Actividad reciente", "Comparativo por región"]) {
       expect(screen.queryByRole("heading", { name: t })).not.toBeInTheDocument();
     }
     sinErrores();
   });
 
-  it("auditor: atiende una coincidencia desde su bandeja y baja el contador", async () => {
-    const user = await entrar("aud@e2e.mx");
+  it("auditor: su bandeja no permite resolver coincidencias ni alertas", async () => {
+    await entrar("aud@e2e.mx");
     await heading("Mi bandeja de trabajo");
-    const pendientes = async () => (await (await fetch("http://127.0.0.1:8000/api/cruces/resumen", { headers: { Authorization: `Bearer ${sesion.token()}` } })).json()).pendientes;
-    const antes = await pendientes();
-    await user.click((await screen.findAllByRole("button", { name: "Marcar como revisada" }))[0]);
-    await user.type(screen.getByLabelText(/Nota de seguimiento/), "Revisada desde la bandeja");
-    await user.click(screen.getByRole("button", { name: "Confirmar" }));
-    await waitFor(async () => expect(await pendientes()).toBe(antes - 1));
+    expect(screen.queryByRole("button", { name: "Marcar como revisada" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Marcar como atendida" })).not.toBeInTheDocument();
   });
 
   it("director: vista ejecutiva de solo lectura, con comparativo por región", async () => {
@@ -244,11 +242,12 @@ describe("paneles de inicio por perfil", () => {
       expect(regiones.getByRole("cell", { name: r })).toBeInTheDocument();
     }
     expect(screen.getByRole("img", { name: /Comprobantes recibidos por mes/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Mis municipios asignados" })).toBeInTheDocument();
     for (const t of ["Municipios que requieren atención", "Alertas pendientes por tipo", "Reportes recientes"]) {
       expect(screen.getByRole("heading", { name: t })).toBeInTheDocument();
     }
-    // solo lectura: sin acciones de escritura ni datos de administración
-    for (const nombre of ["Ejecutar cruce de RFC", "Analizar comprobantes", "Marcar como atendida", "Marcar como revisada", "Actualizar todo"]) {
+    // El Director no ejecuta procesos ni carga; la atención de alertas se hace en sus módulos.
+    for (const nombre of ["Ejecutar cruce de RFC", "Analizar comprobantes", "Actualizar todo"]) {
       expect(screen.queryByRole("button", { name: nombre })).not.toBeInTheDocument();
     }
     for (const t of ["Seguridad", "Actividad reciente", "Alertas por atender"]) {

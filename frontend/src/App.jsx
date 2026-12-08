@@ -71,7 +71,11 @@ export default function App() {
   if (verificando) return <Cargando />;
   if (!usuario) return <Login />;
 
-  const nav = NAV.filter(([, , permiso]) => !permiso || puede(permiso));
+  // El auditor solo trabaja en carga, cruces y alertas (solo lectura).
+  const OCULTO_AUDITOR = new Set(["/cargas", "/comprobantes", "/padrones", "/riesgo", "/reportes",
+                                  "/municipios", "/bitacora", "/usuarios", "/roles"]);
+  const nav = NAV.filter(([, , permiso]) => !permiso || puede(permiso))
+    .filter(([ruta]) => usuario.rol !== "auditor" || !OCULTO_AUDITOR.has(ruta));
 
   return (
     <div className="shell">

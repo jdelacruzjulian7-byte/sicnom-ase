@@ -143,7 +143,7 @@ def _ahora_txt() -> str:
 
 
 # ------------------------------------------------------------------ Excel
-_ENCABEZADO = PatternFill("solid", fgColor="1D5546")
+_ENCABEZADO = PatternFill("solid", fgColor="691C32")
 
 
 def _texto(ws, valor):
@@ -203,7 +203,7 @@ def _xlsx(d: dict, tipo, desde, hasta, municipio_id, municipios_ids, generado_po
     ws.column_dimensions["A"].width = 46
     ws.column_dimensions["B"].width = 26
     t = WriteOnlyCell(ws, value=_titulo_ambito(tipo, desde, hasta, ambito)[0])
-    t.font = Font(bold=True, size=14, color="1D5546")
+    t.font = Font(bold=True, size=14, color="691C32")
     ws.append([t])
     ws.append(["Periodo", f"{desde:%d/%m/%Y} al {hasta:%d/%m/%Y}"])
     ws.append(["Generado el", _ahora_txt()])

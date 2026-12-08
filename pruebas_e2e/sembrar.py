@@ -10,6 +10,9 @@ H = {"Authorization": f"Bearer {tok}"}
 for nombre, email, rol in (("Aurora Auditora", "aud@e2e.mx", "auditor"), ("Diego Director", "dir@e2e.mx", "consulta")):
     c.post("/api/usuarios", headers=H, json={"nombre": nombre, "email": email, "rol": rol, "password": "ClaveSegura123"})
 mid = {m["nombre"]: m["id"] for m in c.get("/api/municipios", headers=H).json()}
+# El Director solo ve los municipios que tiene asignados: en las pruebas se le asignan todos.
+director = next(u for u in c.get("/api/usuarios", headers=H).json() if u["email"] == "dir@e2e.mx")
+c.patch(f"/api/usuarios/{director['id']}", headers=H, json={"municipios_ids": list(mid.values())})
 # En el modo demostración del SAT: UUID que empieza con C = cancelado, D = no localizado, otra letra = vigente
 u = lambda n: f"{'C' if n == 2 else 'D' if n == 3 else 'E'}{n:07d}-0000-4000-8000-000000000000"
 def carga(m, tipo, xmls):
