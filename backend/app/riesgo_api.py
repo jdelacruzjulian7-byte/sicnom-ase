@@ -8,7 +8,7 @@ from .config import settings
 from .database import get_db
 from .alertas import generar_alertas
 from .bitacora import registrar
-from .deps import escribe, ip_cliente, requiere_admin
+from .deps import ip_cliente, municipios_permitidos, requiere_admin, requiere_permiso, usuario_actual
 from .models import Alerta, AnalisisRiesgo, Cfdi, Rfc69B, Usuario
 from .riesgo import analizar, importar_69b
 
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/riesgo")
 
 @router.post("/analizar")
 def ejecutar_analisis(request: Request, municipio_id: int | None = None, db: Session = Depends(get_db),
-                      usuario: Usuario = Depends(escribe)):
+                      usuario: Usuario = Depends(requiere_permiso("procesos"))):
     """RF-21: calcula el indicador de riesgo y genera las alertas de riesgo alto (RF-25)."""
     resultado = analizar(db, municipio_id)
     alertas = generar_alertas(db)
@@ -28,8 +28,12 @@ def ejecutar_analisis(request: Request, municipio_id: int | None = None, db: Ses
 
 
 @router.get("/resumen")
-def resumen(db: Session = Depends(get_db)):
-    por_nivel = dict(db.execute(select(AnalisisRiesgo.nivel, func.count()).group_by(AnalisisRiesgo.nivel)).all())
+def resumen(db: Session = Depends(get_db), usuario: Usuario = Depends(requiere_permiso("riesgo_ver"))):
+    consulta = select(AnalisisRiesgo.nivel, func.count())
+    permitidos = municipios_permitidos(db, usuario)
+    if permitidos is not None:
+        consulta = consulta.join(Cfdi, Cfdi.id == AnalisisRiesgo.cfdi_id).where(Cfdi.municipio_id.in_(permitidos))
+    por_nivel = dict(db.execute(consulta.group_by(AnalisisRiesgo.nivel)).all())
     return {
         "alto": por_nivel.get("alto", 0),
         "medio": por_nivel.get("medio", 0),
@@ -40,7 +44,8 @@ def resumen(db: Session = Depends(get_db)):
 
 @router.get("/cfdis")
 def listar(nivel: str | None = None, municipio_id: int | None = None,
-           skip: int = 0, limit: int = 25, db: Session = Depends(get_db)):
+           skip: int = 0, limit: int = 25, db: Session = Depends(get_db),
+           usuario: Usuario = Depends(requiere_permiso("riesgo_ver"))):
     q = (select(AnalisisRiesgo, Cfdi)
          .join(Cfdi, Cfdi.id == AnalisisRiesgo.cfdi_id)
          .order_by(AnalisisRiesgo.score.desc(), Cfdi.id.desc())
@@ -49,6 +54,9 @@ def listar(nivel: str | None = None, municipio_id: int | None = None,
         q = q.where(AnalisisRiesgo.nivel == nivel)
     if municipio_id:
         q = q.where(Cfdi.municipio_id == municipio_id)
+    permitidos = municipios_permitidos(db, usuario)
+    if permitidos is not None:
+        q = q.where(Cfdi.municipio_id.in_(permitidos))
     filas = db.execute(q).all()
     alertas = {al.clave: al for al in db.scalars(select(Alerta).where(
         Alerta.clave.in_([f"riesgo:{c.id}" for _, c in filas])))} if filas else {}

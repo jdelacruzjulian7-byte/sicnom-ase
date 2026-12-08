@@ -1,7 +1,8 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import (Boolean, Column, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Table, Text,
+                        UniqueConstraint, func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -97,6 +98,43 @@ class Rfc69B(Base):
     situacion: Mapped[str] = mapped_column(String(40))  # Presunto | Desvirtuado | Definitivo | Sentencia Favorable
 
 
+class Permiso(Base):
+    __tablename__ = "permisos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clave: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    nombre: Mapped[str] = mapped_column(String(120))
+    modulo: Mapped[str] = mapped_column(String(60))
+    descripcion: Mapped[str | None] = mapped_column(String(300))
+
+
+roles_permisos = Table(
+    "roles_permisos", Base.metadata,
+    Column("rol_id", ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
+    Column("permiso_id", ForeignKey("permisos.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class Rol(Base):
+    __tablename__ = "roles"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clave: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    nombre: Mapped[str] = mapped_column(String(120))
+    descripcion: Mapped[str | None] = mapped_column(String(300))
+    es_sistema: Mapped[bool] = mapped_column(Boolean, default=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    permisos: Mapped[list[Permiso]] = relationship(secondary=roles_permisos, lazy="selectin")
+
+
+usuarios_municipios = Table(
+    "usuarios_municipios", Base.metadata,
+    Column("usuario_id", ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True),
+    Column("municipio_id", ForeignKey("municipios.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 class Usuario(Base):
     __tablename__ = "usuarios"
 
@@ -104,9 +142,13 @@ class Usuario(Base):
     nombre: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(160), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
-    rol: Mapped[str] = mapped_column(String(10), default="auditor")  # admin | auditor
+    rol: Mapped[str] = mapped_column(String(30), default="auditor")  # clave del rol
+    rol_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id"))
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     creado_en: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    rol_ref: Mapped[Rol | None] = relationship(lazy="selectin")
+    municipios: Mapped[list[Municipio]] = relationship(secondary=usuarios_municipios, lazy="selectin")
 
 
 class IntentoLogin(Base):
@@ -231,6 +273,7 @@ class ReporteGenerado(Base):
     periodo_fin: Mapped[date] = mapped_column(Date)
     municipio_id: Mapped[int | None] = mapped_column(ForeignKey("municipios.id"), index=True)
     municipios: Mapped[str] = mapped_column(String(300))
+    municipios_ids: Mapped[str | None] = mapped_column(String(300))
     total_validaciones: Mapped[int] = mapped_column(Integer, default=0)
     total_alertas: Mapped[int] = mapped_column(Integer, default=0)
     archivo: Mapped[str] = mapped_column(String(100))

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
-import { ROL_TEXTO, useAuth } from "../auth.jsx";
+import { nombreRol, useAuth } from "../auth.jsx";
 import { ErrorMsg } from "../components.jsx";
 
 export default function Cuenta() {
@@ -27,7 +27,7 @@ export default function Cuenta() {
   return (
     <>
       <h1>Mi cuenta</h1>
-      <p className="suave">{usuario.nombre} · {usuario.email} · {ROL_TEXTO[usuario.rol]}</p>
+      <p className="suave">{usuario.nombre} · {usuario.email} · {nombreRol(usuario)}</p>
       <form onSubmit={enviar} className="formulario">
         <label>Contraseña actual
           <input type="password" value={actual} onChange={(e) => setActual(e.target.value)} autoComplete="current-password" required />

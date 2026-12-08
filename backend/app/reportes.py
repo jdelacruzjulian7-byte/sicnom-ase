@@ -22,8 +22,9 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import landscape, letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from sqlalchemy import func, select
+from reportlab.pdfgen import canvas as pdfcanvas
+from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, defer
 
 from .alertas import TIPOS as TIPOS_ALERTA
@@ -40,6 +41,15 @@ ESTATUS_TXT = {"Vigente": "Vigente", "Cancelado": "Cancelado", "No Encontrado": 
 TIPO_TXT = {"nomina": "Nómina", "proveedor": "Proveedores"}
 TIPO_REPORTE_TXT = {"semanal": "Semanal", "mensual": "Mensual", "municipio": "Por municipio"}
 CRUCE_TXT = {"municipio_duplicado": "RFC en varios municipios", "empleado_proveedor": "Empleado y proveedor"}
+
+# Plantilla oficial de la Auditoría Superior del Estado de Guerrero.
+PLANTILLAS = Path(__file__).resolve().parent.parent / "plantillas"
+VINO = "#691C32"
+VINO_OSCURO = "#721B2E"
+ORO = "#BC955C"
+DIRECCION = ("Avenida Lázaro Cárdenas #45, Colonia Loma Bonita, Chilpancingo, Guerrero, C.P. 39080, "
+             "Edificio José Ma. Izazaga")
+CONTACTO = "Tel. 01 (747) 47 1 93 70  ·  www.auditoriaguerrero.gob.mx"
 
 
 class ReporteError(ValueError):
@@ -71,27 +81,39 @@ def resolver_periodo(tipo: str, desde: date | None, hasta: date | None, hoy: dat
 
 
 # ------------------------------------------------------------------ Datos
-def _recopilar(db: Session, municipio_id: int | None, desde: date, hasta: date) -> dict:
+def _recopilar(db: Session, municipio_ids: list[int] | None, desde: date, hasta: date) -> dict:
+    """Recopila los datos del reporte. `municipio_ids` None = todos; una lista vacía = ninguno."""
     inicio, fin = datetime.combine(desde, datetime.min.time()), datetime.combine(hasta + timedelta(days=1), datetime.min.time())
     municipios = {m.id: m for m in db.scalars(select(Municipio))}
+    if municipio_ids is not None and not municipio_ids:
+        return {"municipios": municipios, "filas": [], "validaciones": 0, "alertas": [], "cruces": []}
 
     q = (select(Cfdi, AnalisisRiesgo).join(Carga, Carga.id == Cfdi.carga_id)
          .outerjoin(AnalisisRiesgo, AnalisisRiesgo.cfdi_id == Cfdi.id).options(defer(Cfdi.xml))
          .where(Carga.creada_en >= inicio, Carga.creada_en < fin).order_by(Cfdi.fecha))
-    if municipio_id:
-        q = q.where(Cfdi.municipio_id == municipio_id)
-    filas = db.execute(q).all()
-
     qv = (select(func.count()).select_from(ValidacionSat).join(Cfdi, Cfdi.id == ValidacionSat.cfdi_id)
           .where(ValidacionSat.fecha_consulta >= inicio, ValidacionSat.fecha_consulta < fin))
     qa = select(Alerta).where(Alerta.creada_en >= inicio, Alerta.creada_en < fin).order_by(Alerta.estatus.desc(), Alerta.creada_en.desc())
     qc = select(Cruce).where(Cruce.periodo >= desde.strftime("%Y-%m"), Cruce.periodo <= hasta.strftime("%Y-%m")).order_by(Cruce.periodo.desc())
-    if municipio_id:
-        qv = qv.where(Cfdi.municipio_id == municipio_id)
-        qa = qa.where(Alerta.municipio_id == municipio_id)
-        qc = qc.where(Cruce.municipios_ids.like(f"%,{municipio_id},%"))
-    return {"municipios": municipios, "filas": filas, "validaciones": db.scalar(qv) or 0,
+    if municipio_ids is not None:
+        q = q.where(Cfdi.municipio_id.in_(municipio_ids))
+        qv = qv.where(Cfdi.municipio_id.in_(municipio_ids))
+        qa = qa.where(Alerta.municipio_id.in_(municipio_ids))
+        qc = qc.where(or_(*[Cruce.municipios_ids.like(f"%,{i},%") for i in municipio_ids]))
+    return {"municipios": municipios, "filas": db.execute(q).all(), "validaciones": db.scalar(qv) or 0,
             "alertas": db.scalars(qa).all(), "cruces": db.scalars(qc).all()}
+
+
+def _ambito(mapa, municipio_id: int | None, municipios_ids: list[int] | None) -> str:
+    if municipio_id and municipio_id in mapa:
+        return mapa[municipio_id].nombre
+    if municipios_ids is None:
+        return "Todos los municipios"
+    if not municipios_ids:
+        return "Sin municipios asignados"
+    if len(municipios_ids) <= 3:
+        return ", ".join(mapa[i].nombre for i in municipios_ids if i in mapa)
+    return f"{len(municipios_ids)} municipios asignados"
 
 
 def _resumen(filas) -> dict:
@@ -172,9 +194,9 @@ def _lineas_resumen(r, validaciones, alertas) -> list:
     return lin
 
 
-def _xlsx(d: dict, tipo, desde, hasta, municipio_id, generado_por) -> bytes:
+def _xlsx(d: dict, tipo, desde, hasta, municipio_id, municipios_ids, generado_por) -> bytes:
     mapa, filas = d["municipios"], d["filas"]
-    ambito = mapa[municipio_id].nombre if municipio_id else "Todos los municipios"
+    ambito = _ambito(mapa, municipio_id, municipios_ids)
     wb = Workbook(write_only=True)
 
     ws = wb.create_sheet("Resumen")
@@ -209,13 +231,17 @@ def _xlsx(d: dict, tipo, desde, hasta, municipio_id, generado_por) -> bytes:
                                          "Vigentes", "Cancelados", "No localizados", "Pendientes o sin respuesta",
                                          "Riesgo alto", "Riesgo medio", "Riesgo bajo", "Sin analizar"],
                    [34, 16, 15, 14, 10, 12, 16, 10, 11, 14, 16, 11, 12, 11, 12])
-        for mid, m in sorted(mapa.items(), key=lambda kv: kv[1].nombre):
+        ambito_ids = sorted(municipios_ids) if municipios_ids is not None else sorted(mapa)
+        for mid in ambito_ids:
+            if mid not in mapa:
+                continue
+            m = mapa[mid]
             r = _resumen(porm.get(mid, []))
             ws.append([m.nombre, m.region or "", m.rfc or "", r["total"], r["tipo"].get("nomina", 0), r["tipo"].get("proveedor", 0),
                        _num(ws, r["monto"]), r["estatus"].get("Vigente", 0), r["estatus"].get("Cancelado", 0),
                        r["estatus"].get("No Encontrado", 0), r["estatus"].get("pendiente", 0) + r["estatus"].get("error_consulta", 0),
                        r["nivel"].get("alto", 0), r["nivel"].get("medio", 0), r["nivel"].get("bajo", 0), r["nivel"].get("sin_analizar", 0)])
-        ws.auto_filter.ref = f"A1:O{len(mapa) + 1}"
+        ws.auto_filter.ref = f"A1:O{len(ambito_ids) + 1}"
 
     ws = _hoja(wb, "Comprobantes",
                ["Fecha", "Municipio", "Tipo", "UUID", "Serie", "Folio", "RFC emisor", "Nombre emisor", "RFC receptor",
@@ -265,38 +291,123 @@ def _limpio(t) -> str:
     return escape(str(t if t is not None else "").encode("cp1252", "replace").decode("cp1252"))
 
 
-def _pdf(d: dict, tipo, desde, hasta, municipio_id, generado_por) -> bytes:
+def _medidas_logo(nombre: str, alto: float) -> tuple[float, float] | None:
+    ruta = PLANTILLAS / nombre
+    if not ruta.is_file():
+        return None
+    from reportlab.lib.utils import ImageReader
+    ancho, alto_px = ImageReader(str(ruta)).getSize()
+    return alto * ancho / alto_px, alto
+
+
+def _encabezado_oficial(canv, doc):
+    """Membrete oficial: escudo tenue al centro y los tres logos institucionales arriba."""
+    ancho, alto = landscape(letter)
+    canv.saveState()
+    escudo = PLANTILLAS / "escudo_agua.png"
+    if escudo.is_file():
+        lado = 11.2 * cm
+        canv.drawImage(str(escudo), (ancho - lado) / 2, (alto - lado) / 2, width=lado, height=lado,
+                       mask="auto", preserveAspectRatio=True)
+
+    alto_logo = 1.65 * cm
+    margen = 1.5 * cm
+    ase = _medidas_logo("logoASE.png", alto_logo)
+    leg = _medidas_logo("logoLegislatura.png", alto_logo)
+    cal = _medidas_logo("logoCalidad.png", alto_logo)
+    if ase:
+        canv.drawImage(str(PLANTILLAS / "logoASE.png"), margen, alto - 2.45 * cm, width=ase[0], height=ase[1],
+                       mask="auto", preserveAspectRatio=True)
+    if leg:
+        canv.drawImage(str(PLANTILLAS / "logoLegislatura.png"), (ancho - leg[0]) / 2, alto - 2.45 * cm,
+                       width=leg[0], height=leg[1], mask="auto", preserveAspectRatio=True)
+    if cal:
+        canv.drawImage(str(PLANTILLAS / "logoCalidad.png"), ancho - margen - cal[0], alto - 2.45 * cm,
+                       width=cal[0], height=cal[1], mask="auto", preserveAspectRatio=True)
+
+    canv.setStrokeColor(colors.HexColor(ORO))
+    canv.setLineWidth(1.2)
+    canv.line(margen, alto - 2.85 * cm, ancho - margen, alto - 2.85 * cm)
+    canv.setFont("Helvetica-Bold", 7.5)
+    canv.setFillColor(colors.HexColor(VINO))
+    canv.drawCentredString(ancho / 2, alto - 3.28 * cm, "AUDITORÍA SUPERIOR DEL ESTADO DE GUERRERO")
+    canv.setFont("Helvetica", 6.8)
+    canv.setFillColor(colors.HexColor("#6b5a5f"))
+    canv.drawCentredString(ancho / 2, alto - 3.62 * cm, "Sistema de Validación y Cruce de Nóminas Municipales · SICNOM-ASE")
+    canv.restoreState()
+
+
+class _MembreteCanvas(pdfcanvas.Canvas):
+    """Canvas que conoce el total de páginas para escribir «Página X de Y»."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._paginas = []
+
+    def showPage(self):
+        self._paginas.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        total = len(self._paginas)
+        for estado in self._paginas:
+            self.__dict__.update(estado)
+            self._pie_de_pagina(total)
+            super().showPage()
+        super().save()
+
+    def _pie_de_pagina(self, total: int):
+        ancho, _ = landscape(letter)
+        banda = 1.35 * cm
+        self.saveState()
+        self.setFillColor(colors.HexColor(VINO_OSCURO))
+        self.rect(0, 0, ancho, banda, fill=1, stroke=0)
+        self.setFillColor(colors.white)
+        self.setFont("Helvetica", 6.4)
+        self.drawCentredString(ancho / 2, 0.92 * cm, DIRECCION)
+        self.drawCentredString(ancho / 2, 0.55 * cm, CONTACTO)
+        self.setFont("Helvetica-Bold", 6.8)
+        self.drawRightString(ancho - 1.1 * cm, 0.92 * cm, f"Página {self._pageNumber} de {total}")
+        self.restoreState()
+
+
+def _pdf(d: dict, tipo, desde, hasta, municipio_id, municipios_ids, generado_por) -> bytes:
     mapa, filas = d["municipios"], d["filas"]
-    ambito = mapa[municipio_id].nombre if municipio_id else "Todos los municipios"
+    ambito = _ambito(mapa, municipio_id, municipios_ids)
     r = _resumen(filas)
     base = getSampleStyleSheet()
-    h1 = ParagraphStyle("h1", parent=base["Title"], fontName="Helvetica-Bold", fontSize=18, textColor=colors.HexColor("#133a30"), alignment=0, spaceAfter=4)
-    h2 = ParagraphStyle("h2", parent=base["Heading2"], fontName="Helvetica-Bold", fontSize=12.5, textColor=colors.HexColor("#1d5546"),
-                        spaceBefore=14, spaceAfter=6, keepWithNext=1)
-    txt = ParagraphStyle("txt", parent=base["BodyText"], fontName="Helvetica", fontSize=9.5, leading=12.5)
-    chico = ParagraphStyle("chico", parent=txt, fontSize=8, leading=10)
-    aviso = ParagraphStyle("aviso", parent=txt, textColor=colors.HexColor("#a8660a"))
+    h1 = ParagraphStyle("h1", parent=base["Title"], fontName="Helvetica-Bold", fontSize=17,
+                        textColor=colors.HexColor(VINO), alignment=0, spaceAfter=3)
+    h2 = ParagraphStyle("h2", parent=base["Heading2"], fontName="Helvetica-Bold", fontSize=11.5,
+                        textColor=colors.HexColor(VINO), spaceBefore=13, spaceAfter=6, keepWithNext=1)
+    txt = ParagraphStyle("txt", parent=base["BodyText"], fontName="Helvetica", fontSize=9.2, leading=12.2)
+    chico = ParagraphStyle("chico", parent=txt, fontSize=7.8, leading=9.8)
+    aviso = ParagraphStyle("aviso", parent=txt, textColor=colors.HexColor("#8a5a00"))
     P = lambda t, s=txt: Paragraph(_limpio(t), s)
     dinero = lambda v: f"${float(v):,.2f}"
 
     def tabla(datos, anchos, encabezado=True, der=()):
         t = Table(datos, colWidths=anchos, repeatRows=1 if encabezado else 0, hAlign="LEFT")
-        est = [("FONTNAME", (0, 0), (-1, -1), "Helvetica"), ("FONTSIZE", (0, 0), (-1, -1), 8.5), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-               ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#d9e0dd")),
-               ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f7f9f8")])]
+        est = [("FONTNAME", (0, 0), (-1, -1), "Helvetica"), ("FONTSIZE", (0, 0), (-1, -1), 8.4),
+               ("VALIGN", (0, 0), (-1, -1), "TOP"),
+               ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#e3d6d9")),
+               ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FBF7F3")])]
         if encabezado:
-            est += [("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1d5546")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            est += [("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(VINO)),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                     ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold")]
         est += [("ALIGN", (c, 0), (c, -1), "RIGHT") for c in der]
         t.setStyle(TableStyle(est))
         return t
 
     alertas = d["alertas"]
-    el = [P(_titulo_ambito(tipo, desde, hasta, ambito)[0], h1), P(f"Periodo: {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}. Generado el {_ahora_txt()} por {generado_por}", chico),
+    el = [P(_titulo_ambito(tipo, desde, hasta, ambito)[0], h1),
+          P(f"Periodo: {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}. Generado el {_ahora_txt()} por {generado_por}", chico),
           Spacer(1, 6),
           tabla([[P("Tipo de reporte"), P(TIPO_REPORTE_TXT[tipo])], [P("Municipio(s)"), P(ambito)],
                  [P("Comprobantes recibidos"), P(f"{r['total']:,}")], [P("Monto total"), P(dinero(r["monto"]))],
-                 [P("Validaciones ante el SAT"), P(f"{d['validaciones']:,}")], [P("Alertas generadas"), P(f"{len(alertas):,}")]],
+                 [P("Validaciones ante el SAT"), P(f"{d['validaciones']:,}")],
+                 [P("Alertas generadas"), P(f"{len(alertas):,}")]],
                 [5 * cm, 10 * cm], encabezado=False)]
 
     el.append(P("1. Estado de los comprobantes ante el SAT", h2))
@@ -364,36 +475,36 @@ def _pdf(d: dict, tipo, desde, hasta, municipio_id, generado_por) -> bytes:
 
     el += [P("Nota metodológica", h2), P(NOTA)]
 
-    def pie(canvas, doc):
-        canvas.saveState()
-        canvas.setFont("Helvetica", 8)
-        canvas.setFillColor(colors.HexColor("#5b6b67"))
-        canvas.drawString(1.5 * cm, 1 * cm, "SICNOM-ASE · Documento generado por el sistema")
-        canvas.drawRightString(landscape(letter)[0] - 1.5 * cm, 1 * cm, f"Página {doc.page}")
-        canvas.restoreState()
-
     salida = io.BytesIO()
-    SimpleDocTemplate(salida, pagesize=landscape(letter), leftMargin=1.5 * cm, rightMargin=1.5 * cm, topMargin=1.5 * cm,
-                      bottomMargin=1.8 * cm, title=_titulo_ambito(tipo, desde, hasta, ambito)[0], author="SICNOM-ASE").build(
-        el, onFirstPage=pie, onLaterPages=pie)
+    SimpleDocTemplate(salida, pagesize=landscape(letter), leftMargin=1.5 * cm, rightMargin=1.5 * cm, topMargin=5.3 * cm,
+                      bottomMargin=2.2 * cm, title=_titulo_ambito(tipo, desde, hasta, ambito)[0],
+                      author="Auditoría Superior del Estado de Guerrero").build(
+        el, onFirstPage=_encabezado_oficial, onLaterPages=_encabezado_oficial, canvasmaker=_MembreteCanvas)
     return salida.getvalue()
 
 
 # ----------------------------------------------------- Generación y registro
 def generar(db: Session, usuario: Usuario, tipo: str, formato: str, municipio_id: int | None,
-            desde: date | None, hasta: date | None) -> ReporteGenerado:
-    """RF-28 a RF-30: genera el reporte (filtrado por municipio y periodo), lo guarda y lo registra en el historial."""
+            desde: date | None, hasta: date | None,
+            permitidos: list[int] | None = None) -> ReporteGenerado:
+    """RF-28 a RF-30. `permitidos` limita el reporte a los municipios asignados al Director."""
     if tipo not in TIPO_REPORTE_TXT:
         raise ReporteError("El tipo de reporte debe ser semanal, mensual o municipio.")
     if formato not in ("pdf", "xlsx"):
         raise ReporteError("El formato debe ser pdf o xlsx.")
     if tipo == "municipio" and not municipio_id:
         raise ReporteError("El reporte por municipio requiere elegir un municipio.")
-    if municipio_id and not db.get(Municipio, municipio_id):
-        raise ReporteError("El municipio no existe.")
+    if municipio_id:
+        if not db.get(Municipio, municipio_id):
+            raise ReporteError("El municipio no existe.")
+        if permitidos is not None and municipio_id not in permitidos:
+            raise ReporteError("El municipio no está asignado a tu perfil.")
     desde, hasta = resolver_periodo(tipo, desde, hasta)
-    datos = _recopilar(db, municipio_id, desde, hasta)
-    contenido = (_pdf if formato == "pdf" else _xlsx)(datos, tipo, desde, hasta, municipio_id, usuario.nombre)
+    municipios_ids = [municipio_id] if municipio_id else permitidos
+    datos = _recopilar(db, municipios_ids, desde, hasta)
+    contenido = (_pdf if formato == "pdf" else _xlsx)(datos, tipo, desde, hasta, municipio_id, municipios_ids,
+                                                       usuario.nombre)
+    ambito = _ambito(datos["municipios"], municipio_id, municipios_ids)
 
     carpeta = Path(settings.reportes_dir)
     carpeta.mkdir(parents=True, exist_ok=True)
@@ -401,7 +512,8 @@ def generar(db: Session, usuario: Usuario, tipo: str, formato: str, municipio_id
     (carpeta / archivo).write_bytes(contenido)
     fila = ReporteGenerado(
         tipo=tipo, formato=formato, periodo_inicio=desde, periodo_fin=hasta, municipio_id=municipio_id,
-        municipios=datos["municipios"][municipio_id].nombre if municipio_id else "Todos los municipios",
+        municipios=ambito,
+        municipios_ids=("," + ",".join(str(i) for i in municipios_ids) + ",") if municipios_ids is not None else None,
         total_validaciones=datos["validaciones"], total_alertas=len(datos["alertas"]), archivo=archivo,
         tamano=len(contenido), generado_por=usuario.id, creado_en=ahora())
     db.add(fila)

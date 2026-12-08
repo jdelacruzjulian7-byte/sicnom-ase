@@ -11,7 +11,8 @@ from .alertas import generar_alertas
 from .bitacora import registrar
 from .cruces import ejecutar_cruces
 from .database import get_db
-from .deps import escribe, ip_cliente, requiere_admin, requiere_rol
+from .deps import (ip_cliente, municipios_permitidos, requiere_admin, requiere_permiso, requiere_rol,
+                   usuario_actual)
 from .models import Alerta, Bitacora, Cruce, Empleado, Municipio, Proveedor, Usuario
 from .padrones import reconstruir_padron, reconstruir_todos
 
@@ -34,14 +35,39 @@ def _buscar(columnas, texto: str | None):
     return or_(*[func.upper(c).like(t) for c in columnas])
 
 
+def _filtrar_municipios(consulta, columna, permitidos: list[int] | None):
+    if permitidos is None:
+        return consulta
+    return consulta.where(columna.in_(permitidos))
+
+
+def _filtrar_cruces(consulta, permitidos: list[int] | None):
+    if permitidos is None:
+        return consulta
+    if not permitidos:
+        return consulta.where(False)
+    return consulta.where(or_(*[Cruce.municipios_ids.like(f"%,{i},%") for i in permitidos]))
+
+
+def _ids_cruce(c: Cruce) -> set[int]:
+    return {int(i) for i in c.municipios_ids.split(",") if i}
+
+
+def _exigir_cruce(db: Session, usuario: Usuario, c: Cruce) -> None:
+    permitidos = municipios_permitidos(db, usuario)
+    if permitidos is not None and not (_ids_cruce(c) & set(permitidos)):
+        raise HTTPException(403, "Esa coincidencia pertenece a municipios que no están asignados a tu perfil.")
+
+
 # ------------------------------------------------------------------ Padrones
 @router.get("/padron/empleados")
 def padron_empleados(municipio_id: int | None = None, q: str | None = None, skip: int = 0, limit: int = 25,
-                     db: Session = Depends(get_db)):
+                     db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     consulta = (select(Empleado, Municipio.nombre).join(Municipio, Municipio.id == Empleado.municipio_id)
                 .order_by(Municipio.nombre, Empleado.nombre, Empleado.rfc))
     if municipio_id:
         consulta = consulta.where(Empleado.municipio_id == municipio_id)
+    consulta = _filtrar_municipios(consulta, Empleado.municipio_id, municipios_permitidos(db, usuario))
     filtro = _buscar([Empleado.rfc, Empleado.nombre, Empleado.curp], q)
     if filtro is not None:
         consulta = consulta.where(filtro)
@@ -54,11 +80,12 @@ def padron_empleados(municipio_id: int | None = None, q: str | None = None, skip
 
 @router.get("/padron/proveedores")
 def padron_proveedores(municipio_id: int | None = None, q: str | None = None, skip: int = 0, limit: int = 25,
-                       db: Session = Depends(get_db)):
+                       db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     consulta = (select(Proveedor, Municipio.nombre).join(Municipio, Municipio.id == Proveedor.municipio_id)
                 .order_by(Municipio.nombre, Proveedor.razon_social, Proveedor.rfc))
     if municipio_id:
         consulta = consulta.where(Proveedor.municipio_id == municipio_id)
+    consulta = _filtrar_municipios(consulta, Proveedor.municipio_id, municipios_permitidos(db, usuario))
     filtro = _buscar([Proveedor.rfc, Proveedor.razon_social], q)
     if filtro is not None:
         consulta = consulta.where(filtro)
@@ -90,8 +117,10 @@ def _nombres(db: Session) -> dict[int, str]:
 
 @router.get("/cruces")
 def listar_cruces(tipo: str | None = None, estatus: str | None = None, municipio_id: int | None = None,
-                  q: str | None = None, skip: int = 0, limit: int = 25, db: Session = Depends(get_db)):
-    consulta = select(Cruce).order_by(Cruce.estatus.desc(), Cruce.periodo.desc(), Cruce.id.desc())
+                  q: str | None = None, skip: int = 0, limit: int = 25, db: Session = Depends(get_db),
+                  usuario: Usuario = Depends(usuario_actual)):
+    consulta = _filtrar_cruces(select(Cruce), municipios_permitidos(db, usuario))
+    consulta = consulta.order_by(Cruce.estatus.desc(), Cruce.periodo.desc(), Cruce.id.desc())
     if tipo:
         consulta = consulta.where(Cruce.tipo == tipo)
     if estatus:
@@ -110,8 +139,10 @@ def listar_cruces(tipo: str | None = None, estatus: str | None = None, municipio
 
 
 @router.get("/cruces/resumen")
-def resumen_cruces(db: Session = Depends(get_db)):
-    filas = db.execute(select(Cruce.tipo, Cruce.estatus, func.count()).group_by(Cruce.tipo, Cruce.estatus)).all()
+def resumen_cruces(db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
+    consulta = _filtrar_cruces(select(Cruce.tipo, Cruce.estatus, func.count()),
+                               municipios_permitidos(db, usuario))
+    filas = db.execute(consulta.group_by(Cruce.tipo, Cruce.estatus)).all()
     salida = {"pendientes": 0, "revisadas": 0, "municipio_duplicado": 0, "empleado_proveedor": 0}
     for tipo, estatus, n in filas:
         salida["pendientes" if estatus == "pendiente" else "revisadas"] += n
@@ -121,7 +152,7 @@ def resumen_cruces(db: Session = Depends(get_db)):
 
 
 @router.post("/cruces/ejecutar")
-def ejecutar(request: Request, db: Session = Depends(get_db), usuario: Usuario = Depends(escribe)):
+def ejecutar(request: Request, db: Session = Depends(get_db), usuario: Usuario = Depends(requiere_permiso("cruces"))):
     """PROC-05: reconstruye los padrones, ejecuta ambos cruces de RFC y genera las alertas correspondientes."""
     padron = reconstruir_todos(db)
     cruces = ejecutar_cruces(db)
@@ -139,12 +170,13 @@ def _seguimiento(datos: Seguimiento, positivo: str):
 
 @router.patch("/cruces/{cruce_id}")
 def revisar_cruce(cruce_id: int, datos: Seguimiento, request: Request, db: Session = Depends(get_db),
-                  usuario: Usuario = Depends(escribe)):
-    """RF-20: el auditor marca la coincidencia como revisada (y se refleja en su alerta)."""
+                  usuario: Usuario = Depends(requiere_permiso("alertas_atender"))):
+    """El Director de Auditoría resuelve la coincidencia (y se refleja en su alerta)."""
     _seguimiento(datos, "revisado")
     c = db.get(Cruce, cruce_id)
     if not c:
         raise HTTPException(404, "La coincidencia no existe")
+    _exigir_cruce(db, usuario, c)
     revisado = datos.estatus == "revisado"
     c.estatus, c.nota = datos.estatus, datos.nota
     c.revisado_por, c.revisado_en = (usuario.id, _ahora()) if revisado else (None, None)
@@ -161,9 +193,11 @@ def revisar_cruce(cruce_id: int, datos: Seguimiento, request: Request, db: Sessi
 # ------------------------------------------------------------------- Alertas
 @router.get("/alertas")
 def listar_alertas(estatus: str | None = None, tipo: str | None = None, municipio_id: int | None = None,
-                   skip: int = 0, limit: int = 25, db: Session = Depends(get_db)):
+                   skip: int = 0, limit: int = 25, db: Session = Depends(get_db),
+                   usuario: Usuario = Depends(requiere_permiso("alertas_ver"))):
     consulta = (select(Alerta, Municipio.nombre).outerjoin(Municipio, Municipio.id == Alerta.municipio_id)
                 .order_by(Alerta.estatus.desc(), Alerta.creada_en.desc(), Alerta.id.desc()))
+    consulta = _filtrar_municipios(consulta, Alerta.municipio_id, municipios_permitidos(db, usuario))
     if estatus:
         consulta = consulta.where(Alerta.estatus == estatus)
     if tipo:
@@ -179,21 +213,27 @@ def listar_alertas(estatus: str | None = None, tipo: str | None = None, municipi
 
 
 @router.get("/alertas/resumen")
-def resumen_alertas(db: Session = Depends(get_db)):
+def resumen_alertas(db: Session = Depends(get_db), usuario: Usuario = Depends(requiere_permiso("alertas_ver"))):
     """RF-26: base del aviso al auditor (contador de alertas pendientes que aparece en el menú)."""
-    filas = db.execute(select(Alerta.tipo, func.count()).where(Alerta.estatus == "pendiente").group_by(Alerta.tipo)).all()
+    consulta = select(Alerta.tipo, func.count()).where(Alerta.estatus == "pendiente")
+    consulta = _filtrar_municipios(consulta, Alerta.municipio_id, municipios_permitidos(db, usuario))
+    filas = db.execute(consulta.group_by(Alerta.tipo)).all()
     por_tipo = {t: n for t, n in filas}
     return {"pendientes": sum(por_tipo.values()), "por_tipo": por_tipo}
 
 
 @router.patch("/alertas/{alerta_id}")
 def atender_alerta(alerta_id: int, datos: Seguimiento, request: Request, db: Session = Depends(get_db),
-                   usuario: Usuario = Depends(escribe)):
-    """RF-24 y seguimiento documentado: marca la alerta como atendida con una nota."""
+                   usuario: Usuario = Depends(requiere_permiso("alertas_atender"))):
+    """RF-24 y seguimiento documentado: el Director marca la alerta como atendida con una nota."""
     _seguimiento(datos, "atendida")
     a = db.get(Alerta, alerta_id)
     if not a:
         raise HTTPException(404, "La alerta no existe")
+    if a.municipio_id is not None:
+        _filtrar = municipios_permitidos(db, usuario)
+        if _filtrar is not None and a.municipio_id not in _filtrar:
+            raise HTTPException(403, "Esa alerta pertenece a un municipio que no está asignado a tu perfil.")
     atendida = datos.estatus == "atendida"
     a.estatus, a.nota = datos.estatus, datos.nota
     a.atendida_por, a.atendida_en = (usuario.id, _ahora()) if atendida else (None, None)
@@ -213,7 +253,7 @@ def atender_alerta(alerta_id: int, datos: Seguimiento, request: Request, db: Ses
 @router.get("/bitacora")
 def consultar_bitacora(usuario_id: int | None = None, modulo: str | None = None, resultado: str | None = None,
                        desde: date | None = None, hasta: date | None = None, skip: int = 0, limit: int = 25,
-                       db: Session = Depends(get_db), yo: Usuario = Depends(requiere_rol("admin", "consulta"))):
+                       db: Session = Depends(get_db), yo: Usuario = Depends(requiere_permiso("bitacora_ver"))):
     """RF-35 (por usuario, solo administrador) y RF-36 (por módulo y fecha, administrador y director)."""
     if usuario_id and yo.rol != "admin":
         raise HTTPException(403, "Solo el administrador puede consultar la bitácora por usuario.")
@@ -237,7 +277,7 @@ def consultar_bitacora(usuario_id: int | None = None, modulo: str | None = None,
 
 
 @router.get("/bitacora/modulos")
-def modulos_bitacora(db: Session = Depends(get_db), _: Usuario = Depends(requiere_rol("admin", "consulta"))):
+def modulos_bitacora(db: Session = Depends(get_db), _: Usuario = Depends(requiere_permiso("bitacora_ver"))):
     return sorted(db.scalars(select(Bitacora.modulo).distinct()))
 
 

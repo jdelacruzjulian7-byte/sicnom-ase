@@ -7,11 +7,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from .bitacora import registrar
 from .config import settings
 from .database import get_db
-from .bitacora import registrar
-from .deps import ROLES, ip_cliente, requiere_admin, usuario_actual
-from .models import IntentoLogin, Usuario
+from .deps import ip_cliente, requiere_admin, usuario_actual
+from .models import IntentoLogin, Municipio, Rol, Usuario, usuarios_municipios
+from .roles import permisos_de
 from .security import crear_token, hash_password, verify_password
 
 router = APIRouter(prefix="/api")
@@ -22,8 +23,14 @@ MIN_PASSWORD = 8
 MAX_PASSWORD = 128
 
 
-def _salida(u: Usuario) -> dict:
-    return {"id": u.id, "nombre": u.nombre, "email": u.email, "rol": u.rol, "activo": u.activo}
+def _salida(u: Usuario, db: Session) -> dict:
+    return {
+        "id": u.id, "nombre": u.nombre, "email": u.email, "rol": u.rol,
+        "rol_nombre": u.rol_ref.nombre if u.rol_ref else u.rol,
+        "activo": u.activo,
+        "municipios_ids": [m.id for m in u.municipios],
+        "permisos": sorted(permisos_de(db, u)),
+    }
 
 
 def _validar_password(p: str):
@@ -31,6 +38,27 @@ def _validar_password(p: str):
         raise HTTPException(422, f"La contraseña debe tener al menos {MIN_PASSWORD} caracteres.")
     if len(p) > MAX_PASSWORD:
         raise HTTPException(422, f"La contraseña no puede pasar de {MAX_PASSWORD} caracteres.")
+
+
+def _rol_valido(db: Session, clave: str) -> Rol:
+    rol = db.scalar(select(Rol).where(Rol.clave == clave))
+    if rol is None:
+        raise HTTPException(422, "El rol indicado no existe.")
+    return rol
+
+
+def _asignar_municipios(db: Session, u: Usuario, ids: list[int] | None) -> None:
+    if ids is None:
+        return
+    limpios = sorted({int(i) for i in ids})
+    if limpios:
+        encontrados = set(db.scalars(select(Municipio.id).where(Municipio.id.in_(limpios))))
+        faltan = [i for i in limpios if i not in encontrados]
+        if faltan:
+            raise HTTPException(422, f"Municipios inexistentes: {', '.join(map(str, faltan))}.")
+    db.execute(delete(usuarios_municipios).where(usuarios_municipios.c.usuario_id == u.id))
+    for mid in limpios:
+        db.execute(usuarios_municipios.insert().values(usuario_id=u.id, municipio_id=mid))
 
 
 class LoginIn(BaseModel):
@@ -74,12 +102,12 @@ def login(datos: LoginIn, request: Request, db: Session = Depends(get_db)):
     db.execute(delete(IntentoLogin).where(IntentoLogin.email == email, IntentoLogin.ip == ip))
     db.commit()
     registrar(db, u, "Inicio de sesión", "seguridad", ip=ip)
-    return {"token": crear_token(u.id, u.rol), "usuario": _salida(u)}
+    return {"token": crear_token(u.id, u.rol), "usuario": _salida(u, db)}
 
 
 @router.get("/auth/me")
-def me(u: Usuario = Depends(usuario_actual)):
-    return _salida(u)
+def me(u: Usuario = Depends(usuario_actual), db: Session = Depends(get_db)):
+    return _salida(u, db)
 
 
 @router.post("/auth/logout")
@@ -111,6 +139,7 @@ class UsuarioIn(BaseModel):
     email: str
     rol: str = "auditor"
     password: str
+    municipios_ids: list[int] = Field(default_factory=list)
 
 
 class UsuarioPatch(BaseModel):
@@ -118,11 +147,12 @@ class UsuarioPatch(BaseModel):
     rol: str | None = None
     activo: bool | None = None
     password: str | None = None
+    municipios_ids: list[int] | None = None
 
 
-@router.get("/usuarios")
-def listar(db: Session = Depends(get_db), _: Usuario = Depends(requiere_admin)):
-    return [_salida(u) for u in db.scalars(select(Usuario).order_by(Usuario.nombre))]
+@router.get("/usuarios", dependencies=[Depends(requiere_admin)])
+def listar(db: Session = Depends(get_db)):
+    return [_salida(u, db) for u in db.scalars(select(Usuario).order_by(Usuario.nombre))]
 
 
 @router.post("/usuarios", status_code=201)
@@ -130,16 +160,19 @@ def crear(datos: UsuarioIn, request: Request, db: Session = Depends(get_db), adm
     email = datos.email.strip().lower()
     if not EMAIL_RE.match(email):
         raise HTTPException(422, "El correo no es válido.")
-    if datos.rol not in ROLES:
-        raise HTTPException(422, f"El rol debe ser uno de {ROLES}.")
+    rol = _rol_valido(db, datos.rol)
     _validar_password(datos.password)
     if db.scalar(select(Usuario.id).where(Usuario.email == email)):
         raise HTTPException(409, "Ya existe un usuario con ese correo.")
-    u = Usuario(nombre=datos.nombre.strip(), email=email, rol=datos.rol, password_hash=hash_password(datos.password))
+    u = Usuario(nombre=datos.nombre.strip(), email=email, rol=rol.clave, rol_id=rol.id,
+                password_hash=hash_password(datos.password))
     db.add(u)
+    db.flush()
+    _asignar_municipios(db, u, datos.municipios_ids if rol.clave != "admin" else None)
     db.commit()
+    db.refresh(u)
     registrar(db, admin, "Alta de usuario", "usuarios", f"{u.email} ({u.rol})", ip=ip_cliente(request))
-    return _salida(u)
+    return _salida(u, db)
 
 
 @router.patch("/usuarios/{usuario_id}")
@@ -151,9 +184,10 @@ def actualizar(usuario_id: int, datos: UsuarioPatch, request: Request, db: Sessi
     if u.id == admin.id and (datos.activo is False or (datos.rol and datos.rol != "admin")):
         raise HTTPException(400, "No puedes desactivarte ni quitarte el rol de administrador a ti mismo.")
     if datos.rol is not None:
-        if datos.rol not in ROLES:
-            raise HTTPException(422, f"El rol debe ser uno de {ROLES}.")
-        u.rol = datos.rol
+        rol = _rol_valido(db, datos.rol)
+        u.rol, u.rol_id = rol.clave, rol.id
+        if rol.clave == "admin":
+            _asignar_municipios(db, u, [])
     if datos.nombre is not None:
         u.nombre = datos.nombre.strip()
     if datos.activo is not None:
@@ -161,7 +195,9 @@ def actualizar(usuario_id: int, datos: UsuarioPatch, request: Request, db: Sessi
     if datos.password:
         _validar_password(datos.password)
         u.password_hash = hash_password(datos.password)
+    _asignar_municipios(db, u, datos.municipios_ids)
     db.commit()
+    db.refresh(u)
     cambios = [k for k, v in datos.model_dump().items() if v not in (None, "")]
     registrar(db, admin, "Actualización de usuario", "usuarios", f"{u.email}: {', '.join(cambios)}", ip=ip_cliente(request))
-    return _salida(u)
+    return _salida(u, db)

@@ -19,6 +19,8 @@ from .models import Cfdi, Empleado, IntentoLogin, Proveedor, Usuario
 from .padrones import reconstruir_todos
 from .reportes_api import router as reportes_router
 from .riesgo_api import router as riesgo_router
+from .roles import sembrar_roles
+from .roles_api import router as roles_router
 from .seed import crear_admin_inicial, sembrar_municipios, verificar_configuracion
 
 log = logging.getLogger(__name__)
@@ -36,6 +38,7 @@ async def lifespan(app: FastAPI):
         for p in problemas:
             log.warning("Configuración: %s", p)
         try:
+            sembrar_roles(db)
             sembrar_municipios(db)
             crear_admin_inicial(db)
         except IntegrityError:  # otro proceso arrancó al mismo tiempo y ya sembró los datos
@@ -77,6 +80,7 @@ app.include_router(modulos_router, dependencies=protegido)
 app.include_router(dashboards_router, dependencies=protegido)
 app.include_router(reportes_router)  # cada ruta exige sesión (usuario_actual)
 app.include_router(auth_router)  # /auth/me, /usuarios (cada ruta pide su propio nivel de acceso)
+app.include_router(roles_router)  # roles y permisos (solo administrador)
 
 
 @app.get("/health")

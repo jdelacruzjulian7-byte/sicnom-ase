@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import Municipio, Usuario
+from .models import Municipio, Rol, Usuario
 from .security import hash_password
 
 log = logging.getLogger(__name__)
@@ -101,8 +101,9 @@ def crear_admin_inicial(db: Session) -> bool:
     if not settings.admin_email or not settings.admin_password:
         log.warning("No hay usuarios y faltan ADMIN_EMAIL / ADMIN_PASSWORD: nadie podrá iniciar sesión.")
         return False
+    rol = db.scalar(select(Rol).where(Rol.clave == "admin"))
     db.add(Usuario(nombre=settings.admin_nombre, email=settings.admin_email.strip().lower(),
-                   rol="admin", password_hash=hash_password(settings.admin_password)))
+                   rol="admin", rol_id=rol.id if rol else None, password_hash=hash_password(settings.admin_password)))
     db.commit()
     log.warning("Administrador inicial creado: %s. Cambia su contraseña al entrar.", settings.admin_email)
     return True

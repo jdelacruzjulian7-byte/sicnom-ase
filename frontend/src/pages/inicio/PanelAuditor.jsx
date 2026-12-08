@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, useAsync } from "../../api";
-import { AccionSeguimiento, Aviso, Cargando, ChipAlerta, ErrorMsg, Vacio, dinero, fechaHora, TIPO } from "../../components.jsx";
+import { Aviso, Cargando, ChipAlerta, ErrorMsg, Vacio, fechaHora, TIPO } from "../../components.jsx";
 import { Tarjeta, Tarjetas } from "../../graficas.jsx";
 
 const n = (v) => (v || 0).toLocaleString("es-MX");
@@ -52,33 +52,24 @@ export default function PanelAuditor() {
           <button className="btn btn-sec" disabled={ejecutando !== null}
                   onClick={ejecutar("cruce", api.ejecutarCruces, (x) => `Cruce terminado: ${x.cruces.nuevos} coincidencias nuevas y ${x.alertas.nuevas} alertas nuevas.`)}>
             {ejecutando === "cruce" ? "Ejecutando…" : "Ejecutar cruce de RFC"}</button>
-          <button className="btn btn-sec" disabled={ejecutando !== null}
-                  onClick={ejecutar("riesgo", api.riesgoAnalizar, (x) => `Se analizaron ${x.analizados} comprobantes; ${x.alertas_nuevas} alertas nuevas.`)}>
-            {ejecutando === "riesgo" ? "Analizando…" : "Analizar comprobantes"}</button>
-          <button className="btn btn-sec" disabled={ejecutando !== null}
-                  onClick={ejecutar("todo", api.actualizarTodo, (x) => `Listo: ${x.cruces.nuevos} coincidencias nuevas y ${x.alertas.nuevas} alertas nuevas.`)}>
-            {ejecutando === "todo" ? "Actualizando…" : "Actualizar todo"}</button>
         </div>
         <Aviso>{aviso}</Aviso>
         {fallo && <ErrorMsg mensaje={fallo} />}
       </section>
 
       <section>
-        <h2>Alertas por atender</h2>
+        <h2>Alertas (solo lectura)</h2>
+        <p className="suave">La atención y resolución de alertas corresponde al Director de Auditoría.</p>
         {d.alertas.recientes.length === 0 ? <Vacio>No tienes alertas pendientes.</Vacio> : (
           <>
             <div className="tabla-wrap">
               <table>
-                <thead><tr><th>Fecha</th><th>Tipo</th><th>Municipio</th><th>Descripción</th><th>Seguimiento</th></tr></thead>
+                <thead><tr><th>Fecha</th><th>Tipo</th><th>Municipio</th><th>Descripción</th></tr></thead>
                 <tbody>
                   {d.alertas.recientes.map((a) => (
                     <tr key={a.id}>
                       <td>{fechaHora(a.creada_en)}</td><td><ChipAlerta tipo={a.tipo} /></td><td>{a.municipio || "—"}</td>
                       <td className="celda-larga">{a.descripcion}{a.cfdi_id && <> <Link to={`/comprobantes/${a.cfdi_id}`}>Ver comprobante</Link></>}</td>
-                      <td className="celda-larga">
-                        <AccionSeguimiento pendiente textoPositivo="Marcar como atendida"
-                                           onGuardar={async (estatus, nota) => { await api.atenderAlerta(a.id, estatus, nota); recargar(); }} />
-                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -94,16 +85,12 @@ export default function PanelAuditor() {
         {d.cruces.recientes.length === 0 ? <Vacio>No hay coincidencias pendientes.</Vacio> : (
           <div className="tabla-wrap">
             <table>
-              <thead><tr><th>Tipo</th><th>Mes</th><th>RFC</th><th>Municipios</th><th className="num">Monto</th><th>Seguimiento</th></tr></thead>
+              <thead><tr><th>Tipo</th><th>Mes</th><th>RFC</th><th>Municipios</th><th className="num">Monto</th></tr></thead>
               <tbody>
                 {d.cruces.recientes.map((c) => (
                   <tr key={c.id}>
                     <td>{TIPO_CRUCE[c.tipo]}</td><td>{c.periodo || "—"}</td><td className="mono">{c.rfc}</td><td className="celda-larga">{c.municipios}</td>
                     <td className="num">{dinero(c.monto)}</td>
-                    <td className="celda-larga">
-                      <AccionSeguimiento pendiente textoPositivo="Marcar como revisada"
-                                         onGuardar={async (estatus, nota) => { await api.revisarCruce(c.id, estatus, nota); recargar(); }} />
-                    </td>
                   </tr>
                 ))}
               </tbody>

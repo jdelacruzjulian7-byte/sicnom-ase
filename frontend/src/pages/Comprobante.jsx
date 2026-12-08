@@ -10,7 +10,7 @@ const Dato = ({ etiqueta, children }) => (
 
 export default function Comprobante() {
   const { id } = useParams();
-  const { puedeEscribir } = useAuth();
+  const { puede, puedeAtender } = useAuth();
   const { data: c, error, cargando, recargar } = useAsync(() => api.cfdi(id), [id]);
   const [fallo, setFallo] = useState(null);
 
@@ -31,7 +31,8 @@ export default function Comprobante() {
       <div className="acciones">
         <Estatus valor={c.estatus_sat} />
         {r && <Riesgo nivel={r.nivel} score={r.score} />}
-        <button className="btn btn-sec" onClick={bajar}>Descargar XML</button>
+        {puede("comprobantes_ver") && <button className="btn btn-sec" onClick={bajar}>Descargar XML</button>}
+        <button className="btn btn-sec" onClick={() => window.print()}>Imprimir de nuevo</button>
       </div>
       {fallo && <ErrorMsg mensaje={fallo} />}
 
@@ -84,7 +85,7 @@ export default function Comprobante() {
             {r.motivos.length === 0 ? <p>Sin indicios.</p> : (
               <ul className="motivos">{r.motivos.map((m) => <li key={m.codigo}>{m.texto} <span className="suave">(+{m.puntos})</span></li>)}</ul>
             )}
-            {r.alerta_id && puedeEscribir && (
+            {r.alerta_id && puedeAtender && (
               <div className="acciones">
                 <span>Alerta: <strong>{r.alerta_estatus === "atendida" ? "atendida" : "pendiente"}</strong></span>
                 <AccionSeguimiento pendiente={r.alerta_estatus !== "atendida"} textoPositivo="Marcar alerta como atendida"

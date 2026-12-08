@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from .alertas import TIPOS as TIPOS_ALERTA
 from .config import settings
 from .database import get_db
-from .deps import requiere_rol
+from .deps import municipios_permitidos, requiere_rol
 from .models import (Alerta, AnalisisRiesgo, Bitacora, Carga, Cfdi, Cruce, Empleado, Municipio, Proveedor,
                      ReporteGenerado, Usuario, XmlRechazado)
 from .padrones import INVALIDOS
@@ -130,43 +130,83 @@ def panel_auditor(db: Session = Depends(get_db), yo: Usuario = Depends(requiere_
 
 # ---------------------------------------------------------- Director de Auditoría
 @router.get("/director")
-def panel_director(db: Session = Depends(get_db), _: Usuario = Depends(requiere_rol("consulta"))):
-    """Vista ejecutiva: indicadores generales, comparativo por región y por municipio. Solo lectura."""
+def panel_director(db: Session = Depends(get_db), yo: Usuario = Depends(requiere_rol("consulta"))):
+    """Vista ejecutiva del Director: solo la información de los municipios que tiene asignados."""
+    permitidos = municipios_permitidos(db, yo)
+
+    def qcfdi(*columnas):
+        consulta = select(*columnas)
+        return consulta if permitidos is None else consulta.where(Cfdi.municipio_id.in_(permitidos))
+
+    def qalerta(*columnas):
+        consulta = select(*columnas)
+        return consulta if permitidos is None else consulta.where(Alerta.municipio_id.in_(permitidos))
+
+    def qmunicipio(*columnas):
+        consulta = select(*columnas)
+        return consulta if permitidos is None else consulta.where(Municipio.id.in_(permitidos))
+
+    def qcarga(*columnas):
+        consulta = select(*columnas)
+        return consulta if permitidos is None else consulta.where(Carga.municipio_id.in_(permitidos))
+
+    def qreporte():
+        consulta = select(ReporteGenerado, Usuario.nombre).outerjoin(Usuario, Usuario.id == ReporteGenerado.generado_por)
+        if permitidos is not None:
+            if not permitidos:
+                return consulta.where(False)
+            from sqlalchemy import or_
+            consulta = consulta.where(or_(ReporteGenerado.municipio_id.in_(permitidos),
+                                          *[ReporteGenerado.municipios_ids.like(f"%,{i},%") for i in permitidos]))
+        return consulta
+
+    def qcruces():
+        consulta = select(Cruce)
+        if permitidos is not None:
+            if not permitidos:
+                return consulta.where(False)
+            from sqlalchemy import or_
+            consulta = consulta.where(or_(*[Cruce.municipios_ids.like(f"%,{i},%") for i in permitidos]))
+        return consulta
+
     no_vigente = case((Cfdi.estatus_sat.in_(INVALIDOS), 1), else_=0)
-    total, monto, no_vig = db.execute(select(func.count(), func.coalesce(func.sum(Cfdi.total), 0), func.coalesce(func.sum(no_vigente), 0))).one()
-    con_info = _n(db, select(func.count(func.distinct(Cfdi.municipio_id))))
+    total, monto, no_vig = db.execute(qcfdi(func.count(), func.coalesce(func.sum(Cfdi.total), 0),
+                                            func.coalesce(func.sum(no_vigente), 0))).one()
+    con_info = _n(db, qcfdi(func.count(func.distinct(Cfdi.municipio_id))))
     pct = lambda parte, todo: round(100 * parte / todo, 1) if todo else 0.0
 
     # Por región (todas las regiones aparecen, aunque no tengan información)
     reg = {r: {"region": r, "municipios": 0, "municipios_con_informacion": 0, "comprobantes": 0, "monto": 0.0, "no_vigentes": 0,
                "riesgo_alto": 0, "riesgo_medio": 0} for r in REGIONES}
-    for region, n in db.execute(select(Municipio.region, func.count()).group_by(Municipio.region)).all():
+    for region, n in db.execute(qmunicipio(Municipio.region, func.count()).group_by(Municipio.region)).all():
         if region in reg:
             reg[region]["municipios"] = n
     for region, n, comp, m, nv in db.execute(
-            select(Municipio.region, func.count(func.distinct(Cfdi.municipio_id)), func.count(Cfdi.id), func.coalesce(func.sum(Cfdi.total), 0),
-                   func.coalesce(func.sum(no_vigente), 0)).join(Municipio, Municipio.id == Cfdi.municipio_id).group_by(Municipio.region)).all():
+            qcfdi(Municipio.region, func.count(func.distinct(Cfdi.municipio_id)), func.count(Cfdi.id),
+                  func.coalesce(func.sum(Cfdi.total), 0), func.coalesce(func.sum(no_vigente), 0))
+            .join(Municipio, Municipio.id == Cfdi.municipio_id).group_by(Municipio.region)).all():
         if region in reg:
             reg[region].update(municipios_con_informacion=n, comprobantes=comp, monto=float(m), no_vigentes=int(nv))
     riesgo_municipio = defaultdict(lambda: {"alto": 0, "medio": 0})
     for mid, region, nivel, n in db.execute(
-            select(Cfdi.municipio_id, Municipio.region, AnalisisRiesgo.nivel, func.count())
+            qcfdi(Cfdi.municipio_id, Municipio.region, AnalisisRiesgo.nivel, func.count())
             .join(Cfdi, Cfdi.id == AnalisisRiesgo.cfdi_id).join(Municipio, Municipio.id == Cfdi.municipio_id)
-            .where(AnalisisRiesgo.nivel.in_(("alto", "medio"))).group_by(Cfdi.municipio_id, Municipio.region, AnalisisRiesgo.nivel)).all():
+            .where(AnalisisRiesgo.nivel.in_(("alto", "medio")))
+            .group_by(Cfdi.municipio_id, Municipio.region, AnalisisRiesgo.nivel)).all():
         riesgo_municipio[mid][nivel] += n
         if region in reg:
             reg[region]["riesgo_alto" if nivel == "alto" else "riesgo_medio"] += n
     for r in reg.values():
         r["pct_no_vigentes"] = pct(r["no_vigentes"], r["comprobantes"])
 
-    # Municipios que más requieren atención
-    nombres = {m.id: (m.nombre, m.region) for m in db.scalars(select(Municipio))}
-    comprobantes_mun = dict(db.execute(select(Cfdi.municipio_id, func.count()).group_by(Cfdi.municipio_id)).all())
+    # Municipios que más requieren atención (solo los asignados)
+    nombres = {m.id: (m.nombre, m.region) for m in db.scalars(qmunicipio(Municipio))}
+    comprobantes_mun = dict(db.execute(qcfdi(Cfdi.municipio_id, func.count()).group_by(Cfdi.municipio_id)).all())
     top = sorted(riesgo_municipio.items(), key=lambda kv: (-kv[1]["alto"], -kv[1]["medio"]))[:8]
 
     # Comprobantes recibidos por mes (fecha de carga), últimos 6 meses
     por_mes = defaultdict(int)
-    for creada, procesados in db.execute(select(Carga.creada_en, Carga.procesados)).all():
+    for creada, procesados in db.execute(qcarga(Carga.creada_en, Carga.procesados)).all():
         por_mes[creada.strftime("%Y-%m")] += procesados
     hoy = _ahora()
     meses = []
@@ -174,17 +214,21 @@ def panel_director(db: Session = Depends(get_db), _: Usuario = Depends(requiere_
         y, m = divmod(hoy.year * 12 + hoy.month - 1 - i, 12)
         meses.append(f"{y:04d}-{m + 1:02d}")
 
-    alertas = dict(db.execute(select(Alerta.tipo, func.count()).where(Alerta.estatus == "pendiente").group_by(Alerta.tipo)).all())
-    reportes = db.execute(select(ReporteGenerado, Usuario.nombre).outerjoin(Usuario, Usuario.id == ReporteGenerado.generado_por)
-                          .order_by(ReporteGenerado.id.desc()).limit(5)).all()
+    alertas = dict(db.execute(qalerta(Alerta.tipo, func.count()).where(Alerta.estatus == "pendiente")
+                              .group_by(Alerta.tipo)).all())
+    reportes = db.execute(qreporte().order_by(ReporteGenerado.id.desc()).limit(5)).all()
+    cruces_pendientes = _n(db, select(func.count()).select_from(qcruces().where(Cruce.estatus == "pendiente").subquery()))
     return {
         "kpis": {"comprobantes": total, "monto_total": float(monto), "pct_no_vigentes": pct(no_vig, total),
                  "pct_vigentes": pct(total - no_vig, total) if total else 0.0,
                  "alertas_pendientes": sum(alertas.values()),
-                 "cruces_pendientes": _n(db, select(func.count()).select_from(Cruce).where(Cruce.estatus == "pendiente")),
-                 "riesgo_alto": _n(db, select(func.count()).select_from(AnalisisRiesgo).where(AnalisisRiesgo.nivel == "alto")),
+                 "cruces_pendientes": cruces_pendientes,
+                 "riesgo_alto": _n(db, qcfdi(func.count()).select_from(AnalisisRiesgo)
+                                   .join(Cfdi, Cfdi.id == AnalisisRiesgo.cfdi_id).where(AnalisisRiesgo.nivel == "alto")),
                  "municipios_con_informacion": con_info,
-                 "municipios_total": _n(db, select(func.count()).select_from(Municipio))},
+                 "municipios_total": _n(db, qmunicipio(func.count()).select_from(Municipio))},
+        "municipios_asignados": [{"id": m.id, "nombre": m.nombre, "region": m.region}
+                                 for m in db.scalars(qmunicipio(Municipio).order_by(Municipio.nombre))],
         "por_region": list(reg.values()),
         "municipios_atencion": [{"municipio": nombres[mid][0], "region": nombres[mid][1], "riesgo_alto": v["alto"], "riesgo_medio": v["medio"],
                                  "comprobantes": comprobantes_mun.get(mid, 0)} for mid, v in top if mid in nombres],

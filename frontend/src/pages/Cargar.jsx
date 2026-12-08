@@ -173,6 +173,9 @@ export default function Cargar() {
       {resultado && (
         <section className="resultado" aria-live="polite">
           <h2>Carga #{resultado.carga_id} {resultado.cancelada ? "cancelada y procesada" : "recibida"}</h2>
+          <div className="acciones">
+            <button type="button" className="btn btn-sec" onClick={() => window.print()}>Imprimir de nuevo</button>
+          </div>
           <ul className="cifras">
             <li><strong>{n(resultado.total_archivos)}</strong> archivos revisados</li>
             <li><strong>{n(resultado.procesados)}</strong> válidos guardados</li>
@@ -201,7 +204,8 @@ export default function Cargar() {
           {resultado.errores.length > 0 && (
             <>
               <p className="suave">
-                Los archivos con problema quedaron en <Link to="/cargas">Cargas y XML rechazados</Link>.
+                {esAdmin && <>Los archivos con problema quedaron en <Link to="/cargas">Cargas y XML rechazados</Link>. </>}
+                {!esAdmin && <>Los archivos con problema quedaron apartados; pide al administrador que los revise. </>}
                 {resultado.errores.length < resultado.con_error + resultado.duplicados && <> Aquí se muestran los primeros {resultado.errores.length}.</>}
               </p>
               <div className="tabla-wrap">

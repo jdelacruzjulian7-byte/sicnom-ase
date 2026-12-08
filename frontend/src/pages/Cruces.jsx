@@ -7,7 +7,7 @@ const POR_PAGINA = 20;
 const TIPO = { municipio_duplicado: "RFC en varios municipios", empleado_proveedor: "Empleado y proveedor" };
 
 export default function Cruces() {
-  const { puedeEscribir } = useAuth();
+  const { puede, puedeAtender } = useAuth();
   const [filtros, setFiltros] = useState({ tipo: "", estatus: "pendiente", municipio_id: "" });
   const [texto, setTexto] = useState("");
   const [q, setQ] = useState("");
@@ -47,7 +47,7 @@ export default function Cruces() {
         Una coincidencia es un indicio para revisar, no una irregularidad confirmada.
       </p>
       {r && <p><strong>{r.pendientes}</strong> pendientes de revisión · {r.revisadas} revisadas</p>}
-      {puedeEscribir && (
+      {puede("cruces") && (
         <>
           <button className="btn" onClick={ejecutar} disabled={trabajando}>{trabajando ? "Ejecutando…" : "Ejecutar cruce de RFC"}</button>
           <Aviso>{aviso}</Aviso>
@@ -86,7 +86,7 @@ export default function Cruces() {
         <>
           <div className="tabla-wrap">
             <table>
-              <thead><tr><th>Tipo</th><th>Mes</th><th>RFC</th><th>Detalle</th><th className="num">Monto</th><th>Estatus</th>{puedeEscribir && <th>Seguimiento</th>}</tr></thead>
+              <thead><tr><th>Tipo</th><th>Mes</th><th>RFC</th><th>Detalle</th><th className="num">Monto</th><th>Estatus</th>{puedeAtender && <th>Seguimiento</th>}</tr></thead>
               <tbody>
                 {lista.data.items.map((c) => (
                   <tr key={c.id}>
@@ -94,7 +94,7 @@ export default function Cruces() {
                     <td className="celda-larga">{c.detalle}{c.nota && <><br /><em className="suave">Nota: {c.nota}</em></>}</td>
                     <td className="num">{dinero(c.monto)}</td>
                     <td>{c.estatus === "revisado" ? "Revisada" : "Pendiente"}</td>
-                    {puedeEscribir && (
+                    {puedeAtender && (
                       <td className="celda-larga">
                         <AccionSeguimiento pendiente={c.estatus !== "revisado"} textoPositivo="Marcar como revisada"
                                            onGuardar={async (estatus, nota) => { await api.revisarCruce(c.id, estatus, nota); refrescar(); }} />

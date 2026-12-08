@@ -36,6 +36,7 @@ async function req(path, opts = {}, { publico = false } = {}) {
     } catch { /* sin cuerpo JSON */ }
     throw new Error(msg);
   }
+  if (res.status === 204) return null;
   return res.json();
 }
 
@@ -87,6 +88,11 @@ export const api = {
   usuarios: () => req("/api/usuarios"),
   crearUsuario: (d) => req("/api/usuarios", json("POST", d)),
   actualizarUsuario: (id, d) => req(`/api/usuarios/${id}`, json("PATCH", d)),
+  roles: () => req("/api/roles"),
+  permisos: () => req("/api/permisos"),
+  crearRol: (d) => req("/api/roles", json("POST", d)),
+  actualizarRol: (id, d) => req(`/api/roles/${id}`, json("PATCH", d)),
+  eliminarRol: (id) => req(`/api/roles/${id}`, { method: "DELETE" }),
 
   // Municipios (RF-01 a RF-03)
   municipios: (p) => req(`/api/municipios${qs(p)}`),

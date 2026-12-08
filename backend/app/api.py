@@ -13,7 +13,8 @@ from .config import settings
 from .database import get_db
 from .alertas import generar_alertas
 from .bitacora import registrar
-from .deps import escribe, ip_cliente, requiere_admin
+from .deps import (exigir_municipio, ip_cliente, municipios_permitidos, requiere_admin, requiere_permiso,
+                   usuario_actual)
 from .padrones import reconstruir_padron
 from .procesos import actualizar_todo
 from .models import (Alerta, AnalisisRiesgo, Carga, Cfdi, Empleado, Municipio, Proveedor, Usuario, ValidacionSat,
@@ -86,10 +87,14 @@ def editar_municipio(municipio_id: int, datos: MunicipioIn, request: Request, db
 
 
 @router.get("/municipios")
-def listar_municipios(solo_activos: bool = False, db: Session = Depends(get_db)):
+def listar_municipios(solo_activos: bool = False, db: Session = Depends(get_db),
+                      usuario: Usuario = Depends(usuario_actual)):
     q = select(Municipio).order_by(Municipio.nombre)
     if solo_activos:
         q = q.where(Municipio.estatus == "activo")
+    permitidos = municipios_permitidos(db, usuario)
+    if permitidos is not None:
+        q = q.where(Municipio.id.in_(permitidos))
     return [_salida_municipio(m) for m in db.scalars(q).all()]
 
 
@@ -149,7 +154,7 @@ def crear_carga(
     carga_id: int | None = Form(None),
     continua: bool = Form(False),
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(escribe),
+    usuario: Usuario = Depends(requiere_permiso("cargar")),
 ):
     """PROC-02: recibe los XML, los analiza, guarda los válidos y deja los rechazados para que el administrador
     verifique su estructura. Los padrones se actualizan en seguida; el SAT se consulta en segundo plano.
@@ -159,6 +164,7 @@ def crear_carga(
     se actualizan los padrones y las alertas y se encola la validación ante el SAT de toda la carga."""
     if tipo not in TIPOS:
         raise HTTPException(422, f"tipo debe ser uno de {TIPOS}")
+    exigir_municipio(db, usuario, municipio_id)
     mun = db.get(Municipio, municipio_id)
     if not mun:
         raise HTTPException(404, "El municipio no existe")
@@ -226,7 +232,8 @@ def crear_carga(
 
 
 @router.post("/cargas/{carga_id}/finalizar")
-def finalizar_carga(carga_id: int, request: Request, db: Session = Depends(get_db), usuario: Usuario = Depends(escribe)):
+def finalizar_carga(carga_id: int, request: Request, db: Session = Depends(get_db),
+                    usuario: Usuario = Depends(requiere_permiso("cargar"))):
     """Cierra una carga que se envió por lotes (por ejemplo, si se canceló a la mitad): procesa lo que ya se guardó."""
     carga = db.get(Carga, carga_id)
     if not carga:
@@ -236,11 +243,15 @@ def finalizar_carga(carga_id: int, request: Request, db: Session = Depends(get_d
 
 
 @router.get("/cargas")
-def listar_cargas(municipio_id: int | None = None, skip: int = 0, limit: int = 25, db: Session = Depends(get_db)):
+def listar_cargas(municipio_id: int | None = None, skip: int = 0, limit: int = 25, db: Session = Depends(get_db),
+                  usuario: Usuario = Depends(usuario_actual)):
     """RF-08: consulta de los lotes cargados, con filtro por municipio."""
     q = select(Carga)
     if municipio_id:
         q = q.where(Carga.municipio_id == municipio_id)
+    permitidos = municipios_permitidos(db, usuario)
+    if permitidos is not None:
+        q = q.where(Carga.municipio_id.in_(permitidos))
     total = db.scalar(select(func.count()).select_from(q.subquery()))
     filas = db.scalars(q.order_by(Carga.id.desc()).offset(skip).limit(min(limit, 100))).all()
     return {"total": total, "items": [
@@ -251,7 +262,7 @@ def listar_cargas(municipio_id: int | None = None, skip: int = 0, limit: int = 2
 
 @router.post("/cargas/{carga_id}/revalidar")
 def revalidar(carga_id: int, request: Request, directo: bool = False, db: Session = Depends(get_db),
-              usuario: Usuario = Depends(requiere_admin)):
+              usuario: Usuario = Depends(requiere_permiso("revalidar"))):
     """RF-12: el administrador reintenta la validación ante el SAT (por la cola, o directo si no hay cola)."""
     if not db.get(Carga, carga_id):
         raise HTTPException(404, "La carga no existe")
@@ -266,10 +277,14 @@ def revalidar(carga_id: int, request: Request, directo: bool = False, db: Sessio
 # -------------------------------------------------------- XML rechazados (RF-07)
 @router.get("/rechazados")
 def listar_rechazados(municipio_id: int | None = None, carga_id: int | None = None, causa: str | None = None,
-                      skip: int = 0, limit: int = 25, db: Session = Depends(get_db)):
+                      skip: int = 0, limit: int = 25, db: Session = Depends(get_db),
+                      usuario: Usuario = Depends(usuario_actual)):
     q = select(XmlRechazado, Municipio.nombre).join(Municipio, Municipio.id == XmlRechazado.municipio_id)
     if municipio_id:
         q = q.where(XmlRechazado.municipio_id == municipio_id)
+    permitidos = municipios_permitidos(db, usuario)
+    if permitidos is not None:
+        q = q.where(XmlRechazado.municipio_id.in_(permitidos))
     if carga_id:
         q = q.where(XmlRechazado.carga_id == carga_id)
     if causa:
@@ -293,10 +308,14 @@ def ver_rechazado(rechazo_id: int, db: Session = Depends(get_db)):
 # --------------------------------------------------------------------- CFDIs (RF-08, RF-11)
 @router.get("/cfdis")
 def listar_cfdis(municipio_id: int | None = None, tipo: str | None = None, estatus_sat: str | None = None,
-                 q: str | None = None, skip: int = 0, limit: int = 50, db: Session = Depends(get_db)):
+                 q: str | None = None, skip: int = 0, limit: int = 50, db: Session = Depends(get_db),
+                 usuario: Usuario = Depends(usuario_actual)):
     consulta = select(Cfdi).order_by(Cfdi.id.desc()).offset(skip).limit(min(limit, 200))
     if municipio_id:
         consulta = consulta.where(Cfdi.municipio_id == municipio_id)
+    permitidos = municipios_permitidos(db, usuario)
+    if permitidos is not None:
+        consulta = consulta.where(Cfdi.municipio_id.in_(permitidos))
     if tipo:
         consulta = consulta.where(Cfdi.tipo == tipo)
     if estatus_sat:
@@ -311,11 +330,12 @@ def listar_cfdis(municipio_id: int | None = None, tipo: str | None = None, estat
 
 
 @router.get("/cfdis/{cfdi_id}")
-def detalle_cfdi(cfdi_id: int, db: Session = Depends(get_db)):
+def detalle_cfdi(cfdi_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     """Detalle del comprobante: datos, historial de validaciones ante el SAT, riesgo y variables que lo originaron."""
     c = db.get(Cfdi, cfdi_id)
     if not c:
         raise HTTPException(404, "El comprobante no existe")
+    exigir_municipio(db, usuario, c.municipio_id)
     a = db.get(AnalisisRiesgo, cfdi_id)
     alerta = db.scalar(select(Alerta).where(Alerta.clave == f"riesgo:{cfdi_id}"))
     historial = db.scalars(select(ValidacionSat).where(ValidacionSat.cfdi_id == cfdi_id)
@@ -339,34 +359,49 @@ def detalle_cfdi(cfdi_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/cfdis/{cfdi_id}/xml")
-def xml_cfdi(cfdi_id: int, db: Session = Depends(get_db)):
+def xml_cfdi(cfdi_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     c = db.get(Cfdi, cfdi_id)
     if not c:
         raise HTTPException(404, "El comprobante no existe")
+    exigir_municipio(db, usuario, c.municipio_id)
     return Response(content=c.xml, media_type="application/xml",
                     headers={"Content-Disposition": f'attachment; filename="{c.uuid}.xml"'})
 
 
 # ------------------------------------------------------------------- Resumen y procesos
 @router.get("/resumen")
-def resumen(db: Session = Depends(get_db)):
-    por_estatus = dict(db.execute(select(Cfdi.estatus_sat, func.count()).group_by(Cfdi.estatus_sat)).all())
-    por_tipo = dict(db.execute(select(Cfdi.tipo, func.count()).group_by(Cfdi.tipo)).all())
+def resumen(db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
+    permitidos = municipios_permitidos(db, usuario)
+    q_estatus = select(Cfdi.estatus_sat, func.count()).group_by(Cfdi.estatus_sat)
+    q_tipo = select(Cfdi.tipo, func.count()).group_by(Cfdi.tipo)
+    q_mun = select(func.count(Municipio.id))
+    q_con = select(func.count(distinct(Cfdi.municipio_id)))
+    q_emp = select(func.count()).select_from(Empleado)
+    q_prov = select(func.count()).select_from(Proveedor)
+    if permitidos is not None:
+        q_estatus = q_estatus.where(Cfdi.municipio_id.in_(permitidos))
+        q_tipo = q_tipo.where(Cfdi.municipio_id.in_(permitidos))
+        q_mun = q_mun.where(Municipio.id.in_(permitidos))
+        q_con = q_con.where(Cfdi.municipio_id.in_(permitidos))
+        q_emp = q_emp.where(Empleado.municipio_id.in_(permitidos))
+        q_prov = q_prov.where(Proveedor.municipio_id.in_(permitidos))
+    por_estatus = dict(db.execute(q_estatus).all())
+    por_tipo = dict(db.execute(q_tipo).all())
     return {
         "total_cfdis": sum(por_estatus.values()),
         "por_estatus": por_estatus,
         "por_tipo": por_tipo,
-        "municipios_registrados": db.scalar(select(func.count(Municipio.id))) or 0,
-        "municipios_con_cargas": db.scalar(select(func.count(distinct(Cfdi.municipio_id)))) or 0,
+        "municipios_registrados": db.scalar(q_mun) or 0,
+        "municipios_con_cargas": db.scalar(q_con) or 0,
         "sat_simulado": settings.sat_simulado,
-        "empleados": db.scalar(select(func.count()).select_from(Empleado)) or 0,
-        "proveedores": db.scalar(select(func.count()).select_from(Proveedor)) or 0,
+        "empleados": db.scalar(q_emp) or 0,
+        "proveedores": db.scalar(q_prov) or 0,
     }
 
 
 @router.post("/procesos/actualizar")
 def actualizar(request: Request, municipio_id: int | None = None, db: Session = Depends(get_db),
-               usuario: Usuario = Depends(escribe)):
+               usuario: Usuario = Depends(requiere_permiso("procesos"))):
     """Recalcula padrones, cruces de RFC, análisis de riesgo y alertas (todo el estado o un municipio)."""
     if municipio_id and not db.get(Municipio, municipio_id):
         raise HTTPException(404, "El municipio no existe")

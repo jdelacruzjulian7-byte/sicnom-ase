@@ -7,7 +7,7 @@ import { ALERTA_TIPO, AccionSeguimiento, ChipAlerta, Cargando, ErrorMsg, Paginac
 const POR_PAGINA = 20;
 
 export default function Alertas({ alAtender }) {
-  const { puedeEscribir } = useAuth();
+  const { puedeAtender } = useAuth();
   const [filtros, setFiltros] = useState({ estatus: "pendiente", tipo: "", municipio_id: "" });
   const [pagina, setPagina] = useState(0);
   const municipios = useAsync(() => api.municipios());
@@ -20,7 +20,7 @@ export default function Alertas({ alAtender }) {
   return (
     <>
       <h1>Alertas</h1>
-      <p className="suave">El sistema genera una alerta cuando detecta un CFDI cancelado o no localizado, un RFC duplicado, un XML rechazado o un comprobante de riesgo alto.</p>
+      <p className="suave">El sistema genera una alerta cuando detecta un CFDI cancelado o no localizado, un RFC duplicado, un XML rechazado o un comprobante de riesgo alto. {puedeAtender ? "Como Director de Auditoría puedes atenderlas y documentar el seguimiento." : "Este perfil solo puede consultarlas; la atención corresponde al Director de Auditoría."}</p>
       {r && (
         <ul className="cifras">
           <li><strong>{r.pendientes}</strong> pendientes</li>
@@ -54,7 +54,7 @@ export default function Alertas({ alAtender }) {
         <>
           <div className="tabla-wrap">
             <table>
-              <thead><tr><th>Fecha</th><th>Tipo</th><th>Municipio</th><th>Descripción</th><th>Estatus</th>{puedeEscribir && <th>Seguimiento</th>}</tr></thead>
+              <thead><tr><th>Fecha</th><th>Tipo</th><th>Municipio</th><th>Descripción</th><th>Estatus</th>{puedeAtender && <th>Seguimiento</th>}</tr></thead>
               <tbody>
                 {lista.data.items.map((a) => (
                   <tr key={a.id}>
@@ -65,7 +65,7 @@ export default function Alertas({ alAtender }) {
                       {a.nota && <><br /><em className="suave">Nota: {a.nota}</em></>}
                     </td>
                     <td>{a.estatus === "atendida" ? "Atendida" : "Pendiente"}</td>
-                    {puedeEscribir && (
+                    {puedeAtender && (
                       <td className="celda-larga">
                         <AccionSeguimiento pendiente={a.estatus !== "atendida"} textoPositivo="Marcar como atendida"
                                            onGuardar={async (estatus, nota) => { await api.atenderAlerta(a.id, estatus, nota); refrescar(); }} />

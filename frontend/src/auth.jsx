@@ -4,8 +4,9 @@ import { api, sesion } from "./api";
 const Ctx = createContext(null);
 export const useAuth = () => useContext(Ctx);
 
-// Perfiles del modelado (PROC-08): administrador, auditor y consulta (Director de Auditoría)
-export const ROL_TEXTO = { admin: "Administrador", auditor: "Auditor", consulta: "Consulta (Director de Auditoría)" };
+// Perfiles de sistema. Los roles adicionales se administran desde «Roles y permisos».
+export const ROL_TEXTO = { admin: "Administrador", auditor: "Auditor", consulta: "Director de Auditoría" };
+export const nombreRol = (u) => u?.rol_nombre || ROL_TEXTO[u?.rol] || u?.rol || "";
 
 export function AuthProvider({ children }) {
   const [usuario, setUsuario] = useState(null);
@@ -30,9 +31,13 @@ export function AuthProvider({ children }) {
   };
 
   const rol = usuario?.rol;
+  const permisos = usuario?.permisos || [];
+  const puede = (clave) => rol === "admin" || permisos.includes(clave);
   return (
-    <Ctx.Provider value={{ usuario, verificando, entrar, salir, esAdmin: rol === "admin",
-                           puedeEscribir: rol === "admin" || rol === "auditor", esConsulta: rol === "consulta" }}>
+    <Ctx.Provider value={{ usuario, verificando, entrar, salir, permisos, puede,
+                           esAdmin: rol === "admin", esConsulta: rol === "consulta",
+                           puedeEscribir: puede("cargar"), puedeAtender: puede("alertas_atender"),
+                           puedeReportes: puede("reportes"), puedeProcesos: puede("procesos") }}>
       {children}
     </Ctx.Provider>
   );

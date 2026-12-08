@@ -16,7 +16,18 @@ export default function PanelDirector() {
   return (
     <>
       <h1>Panel ejecutivo</h1>
-      <p className="suave">Vista de solo lectura del estado de la fiscalización. Los indicadores son indicios para priorizar la revisión, no dictámenes.</p>
+      <p className="suave">Vista del estado de la fiscalización en los municipios a tu cargo. Los indicadores son indicios para priorizar la revisión, no dictámenes.</p>
+
+      <section>
+        <h2>Mis municipios asignados</h2>
+        {d.municipios_asignados.length === 0 ? (
+          <Vacio>Tu perfil aún no tiene municipios asignados. Pide al administrador que los asigne en «Usuarios».</Vacio>
+        ) : (
+          <ul className="municipios-asignados">
+            {d.municipios_asignados.map((m) => <li key={m.id}>{m.nombre}<span>{m.region || "Sin región"}</span></li>)}
+          </ul>
+        )}
+      </section>
 
       <Tarjetas>
         <Tarjeta etiqueta="Comprobantes" valor={n(k.comprobantes)} detalle={`${millones(k.monto_total)} en total`} enlace="/comprobantes" />

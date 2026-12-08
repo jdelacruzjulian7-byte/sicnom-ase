@@ -7,7 +7,7 @@ import { AccionSeguimiento, Cargando, ErrorMsg, Paginacion, Riesgo, Vacio, TIPO,
 const POR_PAGINA = 25;
 
 export default function RiesgoPage() {
-  const { esAdmin, puedeEscribir } = useAuth();
+  const { esAdmin, puedeProcesos, puedeAtender } = useAuth();
   const resumen = useAsync(() => api.riesgoResumen());
   const municipios = useAsync(() => api.municipios());
   const [filtros, setFiltros] = useState({ nivel: "alto", municipio_id: "" });
@@ -90,9 +90,9 @@ export default function RiesgoPage() {
 
       <section>
         <h2>Análisis de comprobantes</h2>
-        {puedeEscribir
+        {puedeProcesos
           ? <button className="btn" onClick={analizar} disabled={analizando}>{analizando ? "Analizando…" : "Analizar comprobantes"}</button>
-          : <p className="suave">El análisis lo ejecuta un auditor o administrador.</p>}
+          : <p className="suave">El análisis lo ejecuta el administrador del sistema.</p>}
         {errorAnalisis && <ErrorMsg mensaje={errorAnalisis} />}
         {avisoAnalisis && <p role="status">{avisoAnalisis}</p>}
         {r && (
@@ -143,7 +143,7 @@ export default function RiesgoPage() {
                         )}
                       </td>
                       <td className="celda-larga">
-                        {!c.alerta_id ? "—" : puedeEscribir ? (
+                        {!c.alerta_id ? "—" : puedeAtender ? (
                           <AccionSeguimiento pendiente={c.alerta_estatus !== "atendida"} textoPositivo="Marcar como atendida"
                                              onGuardar={async (estatus, nota) => { await api.atenderAlerta(c.alerta_id, estatus, nota); lista.recargar(); }} />
                         ) : (c.alerta_estatus === "atendida" ? "Atendida" : "Pendiente")}
