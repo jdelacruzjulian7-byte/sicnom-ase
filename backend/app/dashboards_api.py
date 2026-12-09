@@ -96,8 +96,10 @@ def panel_administrador(db: Session = Depends(get_db), _: Usuario = Depends(requ
 # ---------------------------------------------------------------------- Auditor
 @router.get("/auditor")
 def panel_auditor(db: Session = Depends(get_db), yo: Usuario = Depends(requiere_rol("auditor"))):
-    """Bandeja de trabajo: lo que hay que revisar, y las acciones que el auditor ejecuta."""
-    inicio_dia = datetime.combine(_ahora().date(), datetime.min.time())
+    """Bandeja de trabajo: lo que hay que revisar, y las acciones que el auditor ejecuta.
+
+    El auditor no tiene historial de actividad: la trazabilidad es del administrador.
+    """
     por_tipo = dict(db.execute(select(Alerta.tipo, func.count()).where(Alerta.estatus == "pendiente").group_by(Alerta.tipo)).all())
     recientes = db.execute(select(Alerta, Municipio.nombre).outerjoin(Municipio, Municipio.id == Alerta.municipio_id)
                            .where(Alerta.estatus == "pendiente").order_by(Alerta.creada_en.desc(), Alerta.id.desc()).limit(8)).all()
@@ -107,8 +109,6 @@ def panel_auditor(db: Session = Depends(get_db), yo: Usuario = Depends(requiere_
         select(Carga, Municipio.nombre, func.count(Cfdi.id).filter(Cfdi.estatus_sat.in_(SIN_RESPUESTA)))
         .join(Municipio, Municipio.id == Carga.municipio_id).outerjoin(Cfdi, Cfdi.carga_id == Carga.id)
         .group_by(Carga.id, Municipio.nombre).order_by(Carga.id.desc()).limit(6)).all()
-    mias = db.scalars(select(Bitacora).where(Bitacora.usuario_id == yo.id, Bitacora.resultado == "ok")
-                      .order_by(Bitacora.id.desc()).limit(5)).all()
 
     return {
         "nombre": yo.nombre,
@@ -122,9 +122,6 @@ def panel_auditor(db: Session = Depends(get_db), yo: Usuario = Depends(requiere_
         "cargas_recientes": [{"id": c.id, "municipio": nombre, "tipo": c.tipo, "creada_en": c.creada_en, "total_archivos": c.total_archivos,
                               "procesados": c.procesados, "rechazados": c.duplicados + c.con_error, "pendientes_sat": pend}
                              for c, nombre, pend in cargas],
-        "mi_actividad": {"hoy": _n(db, select(func.count()).select_from(Bitacora).where(
-            Bitacora.usuario_id == yo.id, Bitacora.resultado == "ok", Bitacora.creado_en >= inicio_dia)),
-            "ultimas": [{"fecha": b.creado_en, "accion": b.accion, "detalle": b.detalle} for b in mias]},
     }
 
 
@@ -149,16 +146,6 @@ def panel_director(db: Session = Depends(get_db), yo: Usuario = Depends(requiere
     def qcarga(*columnas):
         consulta = select(*columnas)
         return consulta if permitidos is None else consulta.where(Carga.municipio_id.in_(permitidos))
-
-    def qreporte():
-        consulta = select(ReporteGenerado, Usuario.nombre).outerjoin(Usuario, Usuario.id == ReporteGenerado.generado_por)
-        if permitidos is not None:
-            if not permitidos:
-                return consulta.where(False)
-            from sqlalchemy import or_
-            consulta = consulta.where(or_(ReporteGenerado.municipio_id.in_(permitidos),
-                                          *[ReporteGenerado.municipios_ids.like(f"%,{i},%") for i in permitidos]))
-        return consulta
 
     def qcruces():
         consulta = select(Cruce)
@@ -216,7 +203,6 @@ def panel_director(db: Session = Depends(get_db), yo: Usuario = Depends(requiere
 
     alertas = dict(db.execute(qalerta(Alerta.tipo, func.count()).where(Alerta.estatus == "pendiente")
                               .group_by(Alerta.tipo)).all())
-    reportes = db.execute(qreporte().order_by(ReporteGenerado.id.desc()).limit(5)).all()
     cruces_pendientes = _n(db, select(func.count()).select_from(qcruces().where(Cruce.estatus == "pendiente").subquery()))
     return {
         "kpis": {"comprobantes": total, "monto_total": float(monto), "pct_no_vigentes": pct(no_vig, total),
@@ -234,6 +220,4 @@ def panel_director(db: Session = Depends(get_db), yo: Usuario = Depends(requiere
                                  "comprobantes": comprobantes_mun.get(mid, 0)} for mid, v in top if mid in nombres],
         "alertas_por_tipo": {t: {"texto": TIPOS_ALERTA.get(t, t), "pendientes": n} for t, n in alertas.items()},
         "por_mes": [{"mes": m, "comprobantes": por_mes.get(m, 0)} for m in meses],
-        "reportes_recientes": [{"id": r.id, "tipo": r.tipo, "formato": r.formato, "municipios": r.municipios, "periodo_inicio": r.periodo_inicio,
-                                "periodo_fin": r.periodo_fin, "creado_en": r.creado_en, "generado_por": nombre} for r, nombre in reportes],
     }

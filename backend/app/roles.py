@@ -44,7 +44,7 @@ ROLES_SISTEMA = {
         "nombre": "Director de Auditoría",
         "descripcion": "Atiende alertas y genera reportes de los municipios que tiene asignados.",
         "permisos": ("comprobantes_ver", "cruces", "alertas_ver", "alertas_atender", "reportes",
-                     "padrones_ver", "riesgo_ver", "municipios_ver", "bitacora_ver"),
+                     "padrones_ver", "riesgo_ver", "municipios_ver"),
     },
 }
 

@@ -119,15 +119,6 @@ export default function PanelAuditor() {
         )}
       </section>
 
-      <section>
-        <h2>Mi actividad</h2>
-        <p className="suave">{d.mi_actividad.hoy} operaciones registradas hoy.</p>
-        {d.mi_actividad.ultimas.length > 0 && (
-          <ul className="alertas">
-            {d.mi_actividad.ultimas.map((e, i) => <li key={i}>{fechaHora(e.fecha)} · {e.accion}{e.detalle ? ` — ${e.detalle}` : ""}</li>)}
-          </ul>
-        )}
-      </section>
     </>
   );
 }

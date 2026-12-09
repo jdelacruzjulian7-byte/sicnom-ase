@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { api, useAsync } from "../../api";
-import { Cargando, ErrorMsg, Vacio, dinero, fecha, fechaHora } from "../../components.jsx";
+import { Cargando, ErrorMsg, Vacio, dinero } from "../../components.jsx";
 import { Barras, ColumnasPorMes, Tarjeta, Tarjetas, pct } from "../../graficas.jsx";
 
 const n = (v) => (v || 0).toLocaleString("es-MX");
@@ -93,21 +93,9 @@ export default function PanelDirector() {
       </section>
 
       <section>
-        <h2>Reportes recientes</h2>
-        {d.reportes_recientes.length === 0 ? <Vacio>Todavía no se ha generado ningún reporte.</Vacio> : (
-          <div className="tabla-wrap">
-            <table>
-              <thead><tr><th>Generado</th><th>Tipo</th><th>Municipio(s)</th><th>Periodo</th><th>Por</th></tr></thead>
-              <tbody>
-                {d.reportes_recientes.map((r) => (
-                  <tr key={r.id}><td>{fechaHora(r.creado_en)}</td><td>{r.tipo}</td><td>{r.municipios}</td>
-                    <td>{fecha(r.periodo_inicio)} al {fecha(r.periodo_fin)}</td><td>{r.generado_por || "—"}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <Link to="/reportes" className="btn enlace-boton">Generar un reporte</Link>
+        <h2>Reportes</h2>
+        <p className="suave">Los reportes se generan y se descargan en el momento, con los datos actuales de tus municipios.</p>
+        <Link to="/reportes" className="btn enlace-boton">Generar e imprimir un reporte</Link>
       </section>
     </>
   );

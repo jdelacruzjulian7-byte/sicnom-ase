@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, useAsync } from "../api";
+import { useAuth } from "../auth.jsx";
 import { Aviso, Cargando, ErrorMsg, Paginacion, Vacio, fecha, fechaHora } from "../components.jsx";
 
 const POR_PAGINA = 15;
@@ -7,6 +8,7 @@ const TIPOS = { semanal: "Semanal", mensual: "Mensual", municipio: "Por municipi
 const kb = (b) => (b > 1_000_000 ? `${(b / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1000))} KB`);
 
 export default function Reportes() {
+  const { esAdmin } = useAuth();
   const municipios = useAsync(() => api.municipios());
   const [form, setForm] = useState({ tipo: "semanal", formato: "pdf", municipio_id: "", desde: "", hasta: "" });
   const [generando, setGenerando] = useState(false);
@@ -14,7 +16,10 @@ export default function Reportes() {
   const [aviso, setAviso] = useState(null);
   const [filtros, setFiltros] = useState({ tipo: "", municipio_id: "" });
   const [pagina, setPagina] = useState(0);
-  const historial = useAsync(() => api.reportes({ ...filtros, skip: pagina * POR_PAGINA, limit: POR_PAGINA }), [filtros, pagina]);
+  // El historial de reportes generados es exclusivo del administrador: los demás perfiles generan
+  // su reporte y lo imprimen en el momento.
+  const historial = useAsync(() => (esAdmin ? api.reportes({ ...filtros, skip: pagina * POR_PAGINA, limit: POR_PAGINA })
+                                             : Promise.resolve({ total: 0, items: [] })), [filtros, pagina, esAdmin]);
   const [descargando, setDescargando] = useState(null);
 
   const campo = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -96,7 +101,7 @@ export default function Reportes() {
         {error && <ErrorMsg mensaje={error} />}
       </section>
 
-      <section>
+      {esAdmin && <section>
         <h2>Reportes generados</h2>
         <div className="filtros">
           <label>Tipo
@@ -137,7 +142,7 @@ export default function Reportes() {
             <Paginacion pagina={pagina} total={historial.data.total} porPagina={POR_PAGINA} onCambiar={setPagina} />
           </>
         )}
-      </section>
+      </section>}
     </>
   );
 }

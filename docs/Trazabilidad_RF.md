@@ -35,12 +35,12 @@ La columna **Prueba** indica la prueba automatizada que lo verifica (backend: `b
 | RF-28 | Generación de reporte administrativo | Reportes | `POST /api/reportes` (semanal, mensual, por municipio) | test_rf28_31, e2e |
 | RF-29 | Filtrado por municipio y periodo | Reportes | parámetros `municipio_id`, `desde`, `hasta` | test_rf28_31 |
 | RF-30 | Exportación de reportes | Reportes | PDF y Excel | test_rf28_31 |
-| RF-31 | Consulta de reportes generados | Reportes → historial | `GET /api/reportes`, `/reportes/{id}/descargar` | test_rf28_31, e2e |
+| RF-31 | Consulta de reportes generados | Reportes → historial (solo admin) | `GET /api/reportes`, `/reportes/{id}/descargar` | test_rf28_31, e2e |
 | RF-32 | Registro de usuario y perfil | Usuarios (admin) | `POST/PATCH /api/usuarios` | test_rf32_36 |
 | RF-33 | Control de acceso según perfil | todo el sistema | `deps.py` (`requiere_rol`) · menú por perfil | test_rf32_36, e2e |
 | RF-34 | Registro de bitácora | (automático) | `bitacora.py` | test_rf32_36 |
 | RF-35 | Bitácora por usuario | Bitácora (admin) | `GET /api/bitacora?usuario_id=` | test_rf32_36 |
-| RF-36 | Bitácora por módulo y fecha | Bitácora (admin y Director) | `GET /api/bitacora?modulo=&desde=&hasta=` | test_rf32_36, e2e |
+| RF-36 | Bitácora por módulo y fecha | Bitácora (solo admin) | `GET /api/bitacora?modulo=&desde=&hasta=` | test_rf32_36, e2e |
 
 ## Artefactos (ART) → tablas
 

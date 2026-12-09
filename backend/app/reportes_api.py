@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .bitacora import registrar
 from .config import settings
 from .database import get_db
-from .deps import ip_cliente, municipios_permitidos, requiere_permiso
+from .deps import ip_cliente, municipios_permitidos, requiere_admin, requiere_permiso
 from .models import ReporteGenerado, Usuario
 from .reportes import ReporteError, generar, nombre_descarga
 
@@ -57,8 +57,9 @@ def crear_reporte(datos: ReporteIn, request: Request, db: Session = Depends(get_
 
 @router.get("")
 def listar_reportes(municipio_id: int | None = None, tipo: str | None = None, skip: int = 0, limit: int = 25,
-                    db: Session = Depends(get_db), usuario: Usuario = Depends(requiere_permiso("reportes"))):
-    """RF-31: consulta de los reportes generados, limitada al alcance del perfil."""
+                    db: Session = Depends(get_db), usuario: Usuario = Depends(requiere_admin)):
+    """RF-31: historial de reportes generados. Solo el administrador lo consulta; los demás perfiles
+    generan e imprimen su reporte en el momento, sin un apartado de reportes generados."""
     q = select(ReporteGenerado, Usuario.nombre).outerjoin(Usuario, Usuario.id == ReporteGenerado.generado_por)
     if municipio_id:
         q = q.where(ReporteGenerado.municipio_id == municipio_id)
@@ -76,6 +77,8 @@ def descargar(reporte_id: int, request: Request, db: Session = Depends(get_db),
     r = db.get(ReporteGenerado, reporte_id)
     if not r:
         raise HTTPException(404, "El reporte no existe")
+    if usuario.rol != "admin" and r.generado_por != usuario.id:
+        raise HTTPException(403, "Solo puedes descargar los reportes que generas tú.")
     permitidos = municipios_permitidos(db, usuario)
     if permitidos is not None:
         dentro = (r.municipio_id in permitidos) if r.municipio_id else any(

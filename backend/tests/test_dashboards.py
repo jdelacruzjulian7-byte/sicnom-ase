@@ -114,17 +114,17 @@ def test_panel_auditor(c, t, datos):
     assert d["riesgo"]["alto"] == riesgo["alto"] and d["riesgo"]["medio"] == riesgo["medio"]
     assert d["riesgo"]["sin_analizar"] >= 0
     assert d["cargas_recientes"] and all({"municipio", "pendientes_sat", "rechazados"} <= set(x) for x in d["cargas_recientes"])
-    assert d["mi_actividad"]["hoy"] >= 1 and d["mi_actividad"]["ultimas"][0]["accion"]
+    assert "mi_actividad" not in d                        # el auditor no tiene historial de actividad
     assert d["nombre"] == "Dora Dashboard"
 
 
-def test_panel_del_auditor_es_propio_de_cada_auditor(c, t, datos):
-    """«Mi actividad» solo cuenta lo que hizo ese usuario."""
+def test_panel_del_auditor_no_expone_historial(c, t, datos):
+    """El auditor ve su bandeja de trabajo, pero no un historial de su actividad."""
     admin = c.post("/api/usuarios", headers=H(t["admin"]), json={"nombre": "Otro Auditor", "email": "dash.otro@d.mx", "rol": "auditor", "password": CLAVE})
     token = c.post("/api/auth/login", json={"email": "dash.otro@d.mx", "password": CLAVE}).json()["token"]
     d = c.get(RUTAS["auditor"], headers=H(token)).json()
     assert d["nombre"] == "Otro Auditor"
-    assert all(a["accion"] in ("Inicio de sesión",) for a in d["mi_actividad"]["ultimas"])
+    assert "mi_actividad" not in d
 
 
 def test_panel_director(c, t, datos):
@@ -145,7 +145,11 @@ def test_panel_director(c, t, datos):
     assert altos == sorted(altos, reverse=True)
     assert len(d["por_mes"]) == 6 and sum(m["comprobantes"] for m in d["por_mes"]) == k["comprobantes"]
     assert d["por_mes"][-1]["comprobantes"] > 0
-    assert d["alertas_por_tipo"] and d["reportes_recientes"][0]["tipo"] == "mensual"
+    assert d["alertas_por_tipo"]
+    assert "reportes_recientes" not in d                  # el Director no tiene apartado de reportes generados
+    # el Director genera su reporte e imprime, pero no consulta el historial (solo el administrador)
+    assert c.get("/api/reportes", headers=H(t["consulta"])).status_code == 403
+    assert c.get("/api/reportes", headers=H(t["admin"])).status_code == 200
 
 
 def test_el_director_no_recibe_datos_de_administracion(c, t, datos):

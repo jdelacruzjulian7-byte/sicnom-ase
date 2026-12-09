@@ -7,7 +7,7 @@ import json
 import unicodedata
 from calendar import monthrange
 from collections import Counter, defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -63,8 +63,12 @@ def nombre_archivo(texto: str) -> str:
 
 def resolver_periodo(tipo: str, desde: date | None, hasta: date | None, hoy: date | None = None) -> tuple[date, date]:
     """Periodo por omisión: semanal = últimos 7 días; mensual = el mes de la fecha dada (o el actual);
-    por municipio = el último año."""
-    hoy = hoy or date.today()
+    por municipio = el último año.
+
+    «Hoy» se toma en la misma referencia que las fechas guardadas (UTC), para que los comprobantes cargados
+    hoy nunca se queden fuera del periodo por la diferencia horaria.
+    """
+    hoy = hoy or datetime.now(timezone.utc).date()
     if tipo == "semanal":
         hasta = hasta or hoy
         desde = desde or hasta - timedelta(days=6)

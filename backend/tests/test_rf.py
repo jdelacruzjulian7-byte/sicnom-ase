@@ -285,11 +285,14 @@ def test_rf28_31_reportes(c, t):
     assert r.status_code == 201
     pdf = r.json()
     assert pdf["municipios"] == "Taxco de Alarcón" and pdf["total_alertas"] >= 1 and pdf["total_validaciones"] >= 1 and pdf["tamano"] > 2000
-    d = c.get(f"/api/reportes/{pdf['id']}/descargar", headers=H(t["con"]))
+    # el Director solo descarga lo que él genera; el historial es del administrador
+    assert c.get(f"/api/reportes/{pdf['id']}/descargar", headers=H(t["con"])).status_code == 403
+    d = c.get(f"/api/reportes/{pdf['id']}/descargar", headers=a)
     assert d.status_code == 200 and d.content.startswith(b"%PDF") and "taxco_de_alarcon" in d.headers["content-disposition"]
 
     x = c.post("/api/reportes", headers=H(t["con"]), json={"tipo": "mensual", "formato": "xlsx"})
     assert x.status_code == 201
+    assert c.get(f"/api/reportes/{x.json()['id']}/descargar", headers=H(t["con"])).status_code == 200
     wb = load_workbook(io.BytesIO(c.get(f"/api/reportes/{x.json()['id']}/descargar", headers=a).content))
     assert wb.sheetnames == ["Resumen", "Por municipio", "Comprobantes", "Hallazgos", "Alertas", "Cruces de RFC"]
     assert len(list(wb["Por municipio"].iter_rows(min_row=2, values_only=True))) >= 85
@@ -310,8 +313,9 @@ def test_rf28_31_reportes(c, t):
     assert list(wb["Comprobantes"].iter_rows(min_row=2, values_only=True)) == []
     assert vacio["periodo_inicio"] == "2020-01-01"
 
-    # RF-31: historial con filtros
-    hist = c.get("/api/reportes", headers=H(t["con"])).json()
+    # RF-31: historial con filtros (solo administrador)
+    assert c.get("/api/reportes", headers=H(t["con"])).status_code == 403
+    hist = c.get("/api/reportes", headers=a).json()
     assert hist["total"] >= 5 and hist["items"][0]["id"] > hist["items"][-1]["id"]
     assert all(i["municipio_id"] == taxco for i in c.get(f"/api/reportes?municipio_id={taxco}", headers=a).json()["items"])
     assert all(i["tipo"] == "semanal" for i in c.get("/api/reportes?tipo=semanal", headers=a).json()["items"])
@@ -368,9 +372,9 @@ def test_rf32_36_perfiles_y_bitacora(c, t):
     por_usuario = c.get(f"/api/bitacora?usuario_id={aud_id}&limit=200", headers=adm).json()
     assert por_usuario["total"] >= 3 and all(i["email"] == "aud@rf.mx" for i in por_usuario["items"])
     assert c.get(f"/api/bitacora?usuario_id={aud_id}", headers=H(t["con"])).status_code == 403
-    # RF-36: por módulo y fecha (administrador y Director)
-    for tok in (t["admin"], t["con"]):
-        r = c.get("/api/bitacora?modulo=cruces&desde=2020-01-01&hasta=2099-12-31", headers=H(tok)).json()
-        assert r["total"] >= 1 and all(i["modulo"] == "cruces" for i in r["items"])
-        assert c.get("/api/bitacora?desde=2099-01-01", headers=H(tok)).json()["total"] == 0
-        assert "cruces" in c.get("/api/bitacora/modulos", headers=H(tok)).json()
+    # RF-36: por módulo y fecha (solo administrador: el Director no consulta la bitácora)
+    assert c.get("/api/bitacora", headers=H(t["con"])).status_code == 403
+    r = c.get("/api/bitacora?modulo=cruces&desde=2020-01-01&hasta=2099-12-31", headers=adm).json()
+    assert r["total"] >= 1 and all(i["modulo"] == "cruces" for i in r["items"])
+    assert c.get("/api/bitacora?desde=2099-01-01", headers=adm).json()["total"] == 0
+    assert "cruces" in c.get("/api/bitacora/modulos", headers=adm).json()

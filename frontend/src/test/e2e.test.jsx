@@ -153,11 +153,11 @@ describe("auditor", () => {
 });
 
 describe("consulta (Director de Auditoría)", () => {
-  it("no carga ni ejecuta procesos; atiende alertas, revisa cruces, ve bitácora y genera reportes", async () => {
+  it("no carga ni ejecuta procesos; atiende alertas, revisa cruces y genera reportes (sin bitácora)", async () => {
     const user = await entrar("dir@e2e.mx");
     expect(screen.queryByRole("link", { name: /^Cargar comprobantes/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Usuarios/ })).not.toBeInTheDocument();
-    expect(enlace(/^Bitácora/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Bitácora/ })).not.toBeInTheDocument();   // la bitácora es solo del administrador
     expect(enlace(/^Reportes/)).toBeInTheDocument();
 
     await ir(user, /^Cruces de RFC/, "Cruces de RFC");
@@ -171,20 +171,15 @@ describe("consulta (Director de Auditoría)", () => {
 
     await ir(user, /^Análisis de riesgo/, "Análisis de riesgo");
     expect(screen.queryByRole("button", { name: "Analizar comprobantes" })).not.toBeInTheDocument();
-
-    await ir(user, /^Bitácora/, "Bitácora");
-    expect(await screen.findByRole("table")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Usuario")).not.toBeInTheDocument();        // el filtro por usuario es solo del administrador
   });
 
-  it("genera un reporte semanal y queda en el historial", async () => {
+  it("genera y descarga un reporte en el momento, sin apartado de reportes generados", async () => {
     const user = await entrar("dir@e2e.mx");
     await ir(user, /^Reportes/, "Reportes");
-    const antes = (await screen.findAllByRole("row")).length;
+    expect(screen.queryByRole("heading", { name: "Reportes generados" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Generar y descargar" }));
     expect(await screen.findByText(/Reporte generado/)).toBeInTheDocument();
     expect(window.__descargas.some((n) => n.startsWith("reporte_semanal_"))).toBe(true);
-    await waitFor(async () => expect((await screen.findAllByRole("row")).length).toBe(antes + 1));
     sinErrores();
   });
 });
@@ -212,9 +207,10 @@ describe("paneles de inicio por perfil", () => {
     for (const t of ["Alertas pendientes", "Coincidencias de RFC por revisar", "Riesgo alto por revisar", "Comprobantes sin analizar"]) {
       expect(screen.getAllByText(t).length).toBeGreaterThan(0);
     }
-    for (const t of ["Acciones", "Alertas por atender", "Coincidencias de RFC por revisar", "Cargas recientes", "Mi actividad"]) {
+    for (const t of ["Acciones", "Alertas por atender", "Coincidencias de RFC por revisar", "Cargas recientes"]) {
       expect(screen.getAllByRole("heading", { name: t }).length).toBeGreaterThan(0);
     }
+    expect(screen.queryByRole("heading", { name: "Mi actividad" })).not.toBeInTheDocument();   // el auditor no tiene historial de actividad
     expect(screen.getAllByRole("link", { name: "Cargar comprobantes" }).length).toBeGreaterThan(1);   // menú y acción del panel
     expect(screen.getByRole("button", { name: "Ejecutar cruce de RFC" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Analizar comprobantes" })).not.toBeInTheDocument();
@@ -243,9 +239,11 @@ describe("paneles de inicio por perfil", () => {
     }
     expect(screen.getByRole("img", { name: /Comprobantes recibidos por mes/ })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Mis municipios asignados" })).toBeInTheDocument();
-    for (const t of ["Municipios que requieren atención", "Alertas pendientes por tipo", "Reportes recientes"]) {
+    for (const t of ["Municipios que requieren atención", "Alertas pendientes por tipo", "Reportes"]) {
       expect(screen.getByRole("heading", { name: t })).toBeInTheDocument();
     }
+    // El Director no tiene apartado de reportes generados: genera e imprime el suyo cuando lo necesita.
+    expect(screen.queryByRole("heading", { name: "Reportes recientes" })).not.toBeInTheDocument();
     // El Director no ejecuta procesos ni carga; la atención de alertas se hace en sus módulos.
     for (const nombre of ["Ejecutar cruce de RFC", "Analizar comprobantes", "Actualizar todo"]) {
       expect(screen.queryByRole("button", { name: nombre })).not.toBeInTheDocument();
