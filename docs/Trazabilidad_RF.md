@@ -60,7 +60,7 @@ La columna **Prueba** indica la prueba automatizada que lo verifica (backend: `b
 ## Decisiones y supuestos (confírmalos con tu asesor)
 
 1. **Quién carga los XML.** El modelado nombra al Municipio (ACT-04) como actor de RF-04 y RF-05, pero el anteproyecto dice que el sistema es solo para personal de la ASE. Se implementó que **el personal de la ASE (administrador o auditor) carga los XML que remite cada municipio**; el municipio no tiene acceso.
-2. **Perfil "consulta" = Director de Auditoría (ACT-03).** Solo lectura, puede generar y descargar reportes y consultar la bitácora por módulo y fecha. No carga, no revisa, no ejecuta cruces ni análisis.
+2. **Perfil "consulta" = Director de Auditoría (ACT-03).** Atiende y documenta alertas y coincidencias, y genera e imprime reportes de los municipios que tiene asignados. No carga XML, no ejecuta procesos generales, no administra usuarios, no consulta la bitácora ni tiene un apartado de reportes generados.
 3. **Perfiles con acceso mayor al mínimo del modelado.** Donde el modelado lista solo algunos actores (por ejemplo, RF-31 solo para ACT-03), el sistema permite también a perfiles superiores consultar; nunca a uno inferior.
 4. **Notificación (RF-26).** Es dentro del sistema: contador de alertas pendientes en el menú y en el Resumen, y aviso de accesos denegados para el administrador. No se envía correo ni mensajes; si la ASE lo requiere hay que definir el canal.
 5. **Reportes (RF-28).** Se generan cuando el usuario lo pide; "semanal" y "mensual" son el tipo y el periodo por omisión (últimos 7 días / mes actual), no una programación automática. El reporte considera los **comprobantes recibidos en el periodo** (fecha de carga), las validaciones y alertas registradas en el periodo y las coincidencias de RFC cuyo mes de pago cae en el rango.
@@ -74,6 +74,6 @@ La columna **Prueba** indica la prueba automatizada que lo verifica (backend: `b
 
 - **El servicio real del SAT.** Las pruebas usan respuestas simuladas con el formato del servicio. Hay que probar con CFDI reales y conexión a internet.
 - **Celery y Redis reales** (reintentos automáticos con espera creciente). Se probó la lógica y el comportamiento cuando Redis no responde; falta correr el *worker* en Docker con Redis.
-- **Docker.** Los archivos de Docker no se pudieron ejecutar; el backend y el frontend sí se probaron directamente contra PostgreSQL real.
+- **Docker de desarrollo.** El compose de desarrollo se ejecutó y el sistema se verificó en contenedores. La configuración de producción (nginx, HTTPS, Gunicorn) sigue sin probarse.
 - **Despliegue de producción** (`docker-compose.prod.yml`, nginx, HTTPS): sin probar.
 - **Volúmenes reales de la ASE.** La prueba de rendimiento (`backend/scripts/prueba_rendimiento.py`) se corrió con datos sintéticos.

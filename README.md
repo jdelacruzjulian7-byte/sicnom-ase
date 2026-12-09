@@ -43,18 +43,20 @@ Para detenerlo: `Ctrl + C`. Los datos se conservan en el volumen de Docker (`doc
 4. **Cargar comprobantes** (auditor): elige municipio y tipo (nómina o proveedores) y sube los XML. Los inválidos quedan en
    *Cargas y XML rechazados*.
 5. Los comprobantes se validan ante el SAT en segundo plano; luego revisa **Alertas**, **Cruces de RFC** y **Análisis de riesgo**.
-6. **Reportes**: semanal, mensual o por municipio, en PDF o Excel; quedan en el historial.
+6. **Reportes**: semanal, mensual o por municipio, en PDF o Excel. El Director los genera e imprime en el momento; solo el administrador consulta el historial.
 
 ## Perfiles
 
 | Acción | Administrador | Auditor | Consulta (Director) |
 |---|---|---|---|
 | Consultar municipios, comprobantes, padrones, cruces, alertas y riesgo | sí | sí | sí |
-| Cargar XML, ejecutar cruces y análisis, atender alertas y coincidencias | sí | sí | no |
-| Generar y descargar reportes, ver historial de reportes | sí | sí | sí |
+| Cargar XML y ejecutar cruces | sí | sí | no |
+| Atender alertas y coincidencias | sí | no | sí |
+| Generar y descargar reportes propios | sí | no | sí |
+| Ver el historial de reportes generados | sí | no | no |
 | Ver el contenido de un XML rechazado, reintentar la validación ante el SAT | sí | no | no |
 | Editar municipios, cargar la lista 69-B, administrar usuarios | sí | no | no |
-| Bitácora por módulo y fecha | sí | no | sí |
+| Bitácora por módulo y fecha | sí | no | no |
 | Bitácora por usuario y aviso de accesos denegados | sí | no | no |
 
 ## Pruebas
@@ -89,5 +91,6 @@ Ese archivo y la configuración de nginx **no se pudieron probar** donde se desa
 
 ## Limitaciones conocidas
 
-Ver la sección final de [`docs/Trazabilidad_RF.md`](docs/Trazabilidad_RF.md): servicio real del SAT, Celery con Redis real, Docker y
-producción sin probar; notificaciones solo dentro del sistema; reportes generados a petición, no programados.
+Ver la sección final de [`docs/Trazabilidad_RF.md`](docs/Trazabilidad_RF.md): servicio real del SAT, Celery con Redis real y la
+configuración de producción sin probar (el entorno de desarrollo con Docker sí se verificó); notificaciones solo dentro del
+sistema; reportes generados a petición, no programados.
